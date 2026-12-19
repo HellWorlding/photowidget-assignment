@@ -27,7 +27,7 @@ chmod 600 ~/.ssh/lightsail-seoul.pem
 ```bash
 ./deploy/set-secrets.sh ~/.ssh/lightsail-seoul.pem
 ```
-`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, 접근 코드, 하루 이미지·LLM 호출 상한을 차례로 묻는다(입력은 화면에 보이지 않는다). 값은 ssh 표준입력으로만 가서 서버의 `/etc/photowidget/env`(root 소유, 권한 600)에 저장된다. 접근 코드를 비우면 무작위 값을 만들어 **지금 화면에만 한 번** 보여 주니 적어 둔다. 키를 비워 두면 그 공급자는 가짜(fake)로 돈다. 이 단계는 `deploy.sh` 뒤에 해도 된다(서비스를 재시작한다). 파일을 통째로 다시 쓰므로 바꿀 때는 모든 항목을 다시 넣는다.
+`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, 접근 코드, 하루 이미지·LLM 호출 상한을 차례로 묻는다(공급자는 키가 있으면 자동으로 진짜가 된다)(입력은 화면에 보이지 않는다). 값은 ssh 표준입력으로만 가서 서버의 `/etc/photowidget/env`(root 소유, 권한 600)에 저장된다. 접근 코드를 비우면 무작위 값을 만들어 **지금 화면에만 한 번** 보여 주니 적어 둔다. 키를 비워 두면 그 공급자는 가짜(fake)로 돈다. 이 단계는 `deploy.sh` 뒤에 해도 된다(서비스를 재시작한다). 파일을 통째로 다시 쓰므로 바꿀 때는 모든 항목을 다시 넣는다.
 
 ## 3. 배포
 ```bash
@@ -60,3 +60,7 @@ ssh -i ~/.ssh/lightsail-seoul.pem ubuntu@<IP> 'sudo journalctl -u photowidget -n
 | `destroy.sh` | 삭제 |
 
 서버 안 배치: jar `/opt/photowidget/server.jar`, 데이터 `/var/lib/photowidget`(700), 비밀값 `/etc/photowidget/env`(600), 유닛 `photowidget.service`, 로그 journald(상한 200MB).
+
+## 알려진 한계
+- 앱이 재시작 중일 때 Caddy 오류 로그에 요청 헤더(접근 코드)가 남는지 확인하지 못했다. 데모가 끝나면 `set-secrets.sh` 로 접근 코드를 바꾼다.
+- 22 포트는 전체 인터넷에 열려 있다(Lightsail 기본, 키 인증만 허용).

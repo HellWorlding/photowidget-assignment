@@ -4,14 +4,14 @@
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
-apt-get update -y
-apt-get install -y openjdk-21-jre-headless debian-keyring debian-archive-keyring apt-transport-https curl gpg
+apt-get -o DPkg::Lock::Timeout=600 update -y
+apt-get -o DPkg::Lock::Timeout=600 install -y openjdk-21-jre-headless debian-keyring debian-archive-keyring apt-transport-https curl gpg
 
 # Caddy 공식 저장소
 curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
 curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' > /etc/apt/sources.list.d/caddy-stable.list
-apt-get update -y
-apt-get install -y caddy
+apt-get -o DPkg::Lock::Timeout=600 update -y
+apt-get -o DPkg::Lock::Timeout=600 install -y caddy
 
 id photowidget >/dev/null 2>&1 || useradd --system --home-dir /var/lib/photowidget --shell /usr/sbin/nologin photowidget
 

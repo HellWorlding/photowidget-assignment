@@ -22,7 +22,8 @@ ask DAILY_IMAGE "하루 이미지 호출 상한 (비우면 60)"
 ask DAILY_LLM "하루 LLM 호출 상한 (비우면 300)"
 
 if [ -z "$ACCESS_CODE" ]; then
-  ACCESS_CODE="$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24)"
+  # pipefail 아래에서 tr|head 는 SIGPIPE(141)로 죽으므로 openssl 로 만든다.
+  ACCESS_CODE="$(openssl rand -hex 16)"
   echo "만든 접근 코드(지금 한 번만 보인다. 앱에 입력할 값): $ACCESS_CODE" >&2
 fi
 : "${DAILY_IMAGE:=60}"
@@ -37,12 +38,9 @@ IP="$(aws lightsail get-static-ip --region "$REGION" --static-ip-name "${NAME}-i
   printf 'APP_LIMITS_DAILY_LLM_CALLS=%s\n' "$DAILY_LLM"
   if [ -n "$OPENAI_API_KEY" ]; then
     printf 'OPENAI_API_KEY=%s\n' "$OPENAI_API_KEY"
-    printf 'APP_PROVIDERS_IMAGE=real\n'
   fi
   if [ -n "$ANTHROPIC_API_KEY" ]; then
     printf 'ANTHROPIC_API_KEY=%s\n' "$ANTHROPIC_API_KEY"
-    printf 'APP_PROVIDERS_BRIEF=real\n'
-    printf 'APP_PROVIDERS_CLASSIFIER=real\n'
   fi
 } | ssh -i "$KEY" -o StrictHostKeyChecking=accept-new "ubuntu@${IP}" \
   'sudo sh -c "umask 077; cat > /etc/photowidget/env" && sudo chmod 600 /etc/photowidget/env && sudo systemctl restart photowidget'
