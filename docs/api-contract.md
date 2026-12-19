@@ -8,7 +8,8 @@
 - 기본 주소: `http://<서버>:8080` [제안]. 앱은 주소를 빌드 설정에서 읽는다(소스에 쓰지 않는다).
 - 본문은 JSON(UTF-8), 필드 이름은 camelCase. 시각은 ISO-8601 UTC(`2026-12-19T13:41:00Z`).
 - id 는 서버가 만든 불투명 문자열이다. 앱은 모양을 해석하지 않는다.
-- 인증 없음(데모 범위). 세션 id 를 아는 것이 접근 조건이다.
+- 데모 접근 코드: 요청 헤더 `X-Demo-Access-Code`. **설문 저장·라운드 시작·수정 시작**에 필요하다(없거나 틀리면 `401`). 나머지(세션 생성·사진 올리기·조회·자산)는 코드 없이 된다. 서버에 코드가 설정돼 있지 않으면 세 기능은 모두 거부된다. 로그인·사용자 계정은 없다.
+- 하루(서울 기준) 이미지 호출 상한이 있다(서버 설정, 기본 60). 라운드·수정은 남은 양이 모자라면 시작 때 `429 DAILY_LIMIT_REACHED` 로 거절한다.
 - API 키는 서버 환경변수에만 있다. 어떤 응답·오류 메시지에도 키, 이미지 바이트, 서버 파일 경로가 나오지 않는다.
 - 이미지는 `assetUrl`(기본 주소 뒤에 붙이는 경로)로만 준다.
 
@@ -22,6 +23,8 @@
 | HTTP | code | 뜻 | 횟수 차감 |
 |---|---|---|---|
 | 400 | `INVALID_REQUEST` | 필드 누락·형식 오류. `detail.field`(깨진 JSON 처럼 필드를 짚을 수 없으면 `detail` 없음) | 없음 |
+| 401 | `UNAUTHORIZED` | 접근 코드 헤더가 없거나 틀림(설문 저장·라운드 시작·수정 시작) | 없음 |
+| 403 | `FORBIDDEN` | 인증은 됐으나 그 기능의 권한이 없음. 지금은 코드 하나가 모든 권한을 주므로 보통 나지 않는다 | 없음 |
 | 404 | `NOT_FOUND` | 세션·작업·자산이 없음 | 없음 |
 | 409 | `QUOTA_EXCEEDED` | 라운드 또는 수정 횟수 초과. `detail.kind` = `round` \| `edit` | 없음 |
 | 409 | `JOB_IN_PROGRESS` | 같은 세션에 같은 종류 작업이 진행 중. `detail.jobId` | 없음 |
@@ -32,9 +35,20 @@
 | 422 | `IMAGE_TOO_LARGE` | 사진의 가로나 세로가 8000픽셀 초과(헤더로 판정). `detail.maxPixels` | 없음 |
 | 422 | `PERSON_NOT_SUPPORTED` | 사람이 찍힌 사진은 받지 않는다 [확정]. 사진 분석이 켜져 있을 때만 난다 [예약] | 없음 |
 | 429 | `RATE_LIMITED` | 공급자 속도 제한 | 없음 |
+| 429 | `DAILY_LIMIT_REACHED` | 하루 이미지 호출 상한. 라운드는 남은 양이 6 미만, 수정은 0 일 때 시작에서 거절. 내일(서울 자정 이후) 다시 | 없음 |
 | 502 | `UPSTREAM_FAILED` | 공급자 호출 실패 | 없음 |
 | 405 | `METHOD_NOT_ALLOWED` | 그 주소가 받지 않는 메서드 | 없음 |
 | 500 | `INTERNAL_ERROR` | 서버가 처리하지 못한 오류. 앱은 `message` 를 보여 주고 다시 시도를 안내한다 | 없음 |
+
+```json
+{"error": {"code": "UNAUTHORIZED", "message": "접근 코드가 필요해요."}}
+```
+```json
+{"error": {"code": "FORBIDDEN", "message": "이 기능을 쓸 권한이 없어요."}}
+```
+```json
+{"error": {"code": "DAILY_LIMIT_REACHED", "message": "오늘 만들 수 있는 양을 모두 썼어요. 내일 다시 시도해 주세요."}}
+```
 
 ### 1.2 횟수(quota) — 세션·작업 응답에 항상 들어간다
 ```json
@@ -107,7 +121,7 @@
 
 안전 검사: `comment`·`styleText`·`moodText` 는 모두 사용자가 직접 적은 글이라 **같은 경로**(코멘트 분류기)를 거친다. 하나라도 거부되면 저장하지 않고 `422 SAFETY_REJECTED`, `detail.reason` 과 함께 `detail.field`(`comment` | `styleText` | `moodText`)를 준다. 분류기가 꺼져 있으면(가짜 구현) 모두 통과한다.
 
-→ `200` 저장된 설문 그대로(`styleText`·`moodText` 포함). 오류: `400`(`detail.field`), `404`, `422 SAFETY_REJECTED`.
+→ `200` 저장된 설문 그대로(`styleText`·`moodText` 포함). 오류: `400`(`detail.field`), `401`, `404`, `422 SAFETY_REJECTED`.
 ```json
 {"error": {"code": "INVALID_REQUEST", "message": "스타일 값을 확인해 주세요.", "detail": {"field": "style"}}}
 ```
@@ -127,7 +141,7 @@
 ```json
 {"roundId": "rnd_01", "status": "PENDING", "quota": {"roundsUsed": 0, "roundsMax": 2, "roundsLeft": 2, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
 ```
-오류: `400`, `404`, `409 INVALID_STATE`(설문 없음), `409 JOB_IN_PROGRESS`, `409 QUOTA_EXCEEDED`.
+오류: `400`, `401`, `404`, `409 INVALID_STATE`(설문 없음), `409 JOB_IN_PROGRESS`, `409 QUOTA_EXCEEDED`, `429 DAILY_LIMIT_REACHED`.
 ```json
 {"error": {"code": "QUOTA_EXCEEDED", "message": "다시 뽑기 횟수를 모두 썼어요.", "detail": {"kind": "round"}}}
 ```
@@ -178,7 +192,7 @@
 ```json
 {"editId": "edt_01", "status": "PENDING", "quota": {"roundsUsed": 1, "roundsMax": 2, "roundsLeft": 1, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
 ```
-오류: `400`, `404`(캐릭터·기준 버전), `409 JOB_IN_PROGRESS`, `409 QUOTA_EXCEEDED`(`detail.kind` = `edit`), `422 SAFETY_REJECTED`.
+오류: `400`, `401`, `404`(캐릭터·기준 버전), `409 JOB_IN_PROGRESS`, `409 QUOTA_EXCEEDED`(`detail.kind` = `edit`), `422 SAFETY_REJECTED`, `429 DAILY_LIMIT_REACHED`.
 ```json
 {"error": {"code": "SAFETY_REJECTED", "message": "이 요청으로는 만들 수 없어요. 횟수는 줄지 않았어요.", "detail": {"reason": "franchise_ip"}}}
 ```
@@ -243,7 +257,8 @@
 - **라운드가 `FAILED`·`REJECTED` 로 끝나면** `candidates` 는 `[]` 다(시간 초과로 닫힌 경우 먼저 끝난 후보가 있어도).
 - **후보 선택**은 라운드가 끝난(`SUCCEEDED`) 뒤에만 된다. 진행 중 라운드의 먼저 끝난 후보를 고르면 `409 INVALID_STATE`.
 - **`JOB_IN_PROGRESS`** 는 세션 단위로 같은 종류끼리만: 라운드끼리, 수정끼리. 라운드와 수정은 서로 막지 않는다. 둘 다 돌면 세션 조회의 `activeJob` 은 라운드.
-- **수정 시작 검사 순서**: 캐릭터 404 → 키 400 → 같은 키 재요청 → 본문 400 → 기준 버전 404 → 안전 422 → 진행 중 409 → 횟수 409.
+- **수정 시작 검사 순서**: 캐릭터 404 → 키 400 → 같은 키 재요청 → 본문 400 → 기준 버전 404 → 안전 422 → 진행 중 409 → 횟수 409 → 하루 상한 429. 라운드 시작도 맨 끝이 하루 상한 429 다. 접근 코드(401)는 이 모든 검사보다 먼저다(단, 본문이 깨졌거나 필수 헤더가 없으면 그 400 이 먼저 난다).
+- **하루 상한**: 공급자 호출(생성·편집, 재시도·실패 포함)을 서울 날짜별로 세어 DB 에 둔다. 작업 도중 상한에 닿으면 그 호출은 공급자에 나가지 않고 실패로 처리한다(라운드는 성공 장수로 판정).
 - **재시도**는 라운드의 장당 1회뿐이다. 수정은 재시도하지 않는다.
 - **시간 초과**는 작업을 `FAILED` 로 닫지만 이미 나간 공급자 호출을 끊지는 않는다. 늦게 온 결과는 버린다.
 
