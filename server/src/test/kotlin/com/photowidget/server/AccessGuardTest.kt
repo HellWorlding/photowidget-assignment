@@ -71,6 +71,14 @@ class AccessGuardTest(@Autowired mvc: MockMvc) : AccessGuardBase(mvc) {
     }
 
     @Test
+    fun `비ASCII 접근 코드는 401`() {
+        val sid = newSession()
+        mvc.perform(surveyReq(sid).header("X-Demo-Access-Code", "한글")).isError(401, "UNAUTHORIZED", "접근 코드가 필요해요.")
+        mvc.perform(surveyReq(sid).header("X-Demo-Access-Code", GUARD_CODE)).andExpect(status().isOk)
+        // 비ASCII 멱등 키 → 400 은 MockMvc 가 방화벽 헤더 검사를 타지 않아 실제 서버 curl 로 확인했다(검토 보고서 2026-12-20-server-access-guard).
+    }
+
+    @Test
     fun `틀린 코드와 빈 코드는 401`() {
         val sid = newSession()
         for (bad in listOf("wrong", GUARD_CODE + "x", GUARD_CODE.dropLast(1), "")) {

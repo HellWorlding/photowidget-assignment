@@ -46,7 +46,8 @@ class AccessCodeFilter(configured: String) : OncePerRequestFilter() {
     private val expected: ByteArray? = configured.takeIf { it.isNotBlank() }?.let(::sha256)
 
     override fun doFilterInternal(request: HttpServletRequest, response: HttpServletResponse, chain: FilterChain) {
-        val given = request.getHeader(ACCESS_CODE_HEADER)
+        // 방화벽은 헤더 값을 읽을 때 검사한다(비ASCII 등). 거부되면 코드가 없는 것으로 본다(익명 → 401).
+        val given = try { request.getHeader(ACCESS_CODE_HEADER) } catch (_: org.springframework.security.web.firewall.RequestRejectedException) { null }
         // 둘 다 SHA-256 으로 길이를 맞춘 뒤 상수 시간으로 비교한다.
         if (expected != null && given != null && MessageDigest.isEqual(expected, sha256(given))) {
             val context = SecurityContextHolder.getContextHolderStrategy().createEmptyContext()
