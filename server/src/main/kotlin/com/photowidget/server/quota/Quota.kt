@@ -6,7 +6,7 @@ import org.springframework.stereotype.Component
 
 /** 횟수·후보 수 상수의 유일한 자리(계약 1.2, 설계 3.2). */
 object QuotaPolicy {
-    const val ROUNDS_MAX = 2
+    const val ROUNDS_MAX = 5
     const val EDITS_MAX = 5
     const val CANDIDATES_PER_ROUND = 3
 

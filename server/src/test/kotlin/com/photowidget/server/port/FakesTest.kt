@@ -19,6 +19,18 @@ class FakesTest {
     }
 
     @Test
+    fun `가짜 Brief 는 다시 뽑기 요청을 120자까지 따옴표로 감싸 프롬프트에 넣는다`() {
+        val long = "가".repeat(200)
+        val brief = FakeBriefGenerator().generate(BriefInput(survey, ByteArray(0), "image/jpeg", "더 둥글게 \"눈\" 크게\n" + long))
+        for (p in brief.prompts) {
+            assertTrue(p.contains("User request: \"더 둥글게 눈 크게 "), p)
+            assertTrue(p.contains("가".repeat(109) + "\"") && !p.contains("가".repeat(110)), p)
+            assertTrue(p.contains("Avoid: " + BASE_NEGATIVES.joinToString(", ")), p)
+        }
+        assertTrue(FakeBriefGenerator().generate(BriefInput(survey, ByteArray(0), "image/jpeg")).prompts.none { it.contains("User request") })
+    }
+
+    @Test
     fun `가짜 이미지는 알파 채널이 있는 PNG 이고 바깥은 투명하다`() {
         val r = FakeImageProvider().generate("p", ByteArray(0), "image/jpeg") as ImageResult.Success
         val img = ImageIO.read(ByteArrayInputStream(r.png))

@@ -17,12 +17,12 @@ class RoundRepository(private val db: JdbcClient) {
     // ---- 라운드 ----
     private fun round(rs: ResultSet) = RoundRow(
         rs.getString("id"), rs.getString("session_id"), rs.getString("photo_id"), rs.getString("status"),
-        rs.getString("error_code"), rs.getString("brief_json"), decodePalette(rs.getString("palette")),
+        rs.getString("error_code"), rs.getString("brief_json"), decodePalette(rs.getString("palette")), rs.getString("request_text"),
     )
 
-    fun insertRound(id: String, sessionId: String, photoId: String, key: String, now: String, candidateIds: List<String>) {
-        db.sql("INSERT INTO rounds(id, session_id, photo_id, status, idempotency_key, created_at) VALUES (?,?,?,?,?,?)")
-            .params(id, sessionId, photoId, JobStatus.PENDING, key, now).update()
+    fun insertRound(id: String, sessionId: String, photoId: String, key: String, now: String, candidateIds: List<String>, requestText: String? = null) {
+        db.sql("INSERT INTO rounds(id, session_id, photo_id, status, idempotency_key, created_at, request_text) VALUES (?,?,?,?,?,?,?)")
+            .params(listOf<Any?>(id, sessionId, photoId, JobStatus.PENDING, key, now, requestText)).update()
         candidateIds.forEachIndexed { i, cid ->
             db.sql("INSERT INTO candidates(id, round_id, idx, status) VALUES (?,?,?,?)")
                 .params(cid, id, i, JobStatus.RUNNING).update()

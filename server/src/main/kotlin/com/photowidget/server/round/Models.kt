@@ -28,7 +28,7 @@ data class CharacterView(
     val characterId: String, val sessionId: String, val adoptedVersion: Int, val versions: List<VersionView>, val palette: Palette,
 )
 
-data class StartRoundRequest(val photoId: String?)
+data class StartRoundRequest(val photoId: String?, val request: String? = null)
 data class SelectionRequest(val candidateId: String?)
 data class StartEditRequest(val instruction: String?, val baseVersion: Int?)
 data class AdoptRequest(val version: Int?)
@@ -36,7 +36,7 @@ data class AdoptRequest(val version: Int?)
 // 저장소 행
 data class RoundRow(
     val id: String, val sessionId: String, val photoId: String, val status: String, val errorCode: String?,
-    val briefJson: String?, val palette: Palette?,
+    val briefJson: String?, val palette: Palette?, val requestText: String? = null,
 )
 
 data class CandidateRow(val id: String, val roundId: String, val status: String, val assetId: String?)

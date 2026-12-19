@@ -12,6 +12,7 @@ import com.photowidget.server.port.GeneratedBrief
 import com.photowidget.server.port.ImageProvider
 import com.photowidget.server.port.ImageResult
 import com.photowidget.server.quota.LimitedImageProvider
+import com.photowidget.server.quota.QuotaPolicy
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -92,14 +93,21 @@ class ScriptedBrief : BriefGenerator {
     private val base = FakeBriefGenerator()
     @Volatile var layoutOnly = false
     @Volatile var rejected = false
-    override fun generate(input: BriefInput): GeneratedBrief = base.generate(input)
+    @Volatile var lastRequest: String? = null
+    override fun generate(input: BriefInput): GeneratedBrief { lastRequest = input.rerollRequest; return base.generate(input) }
     override fun planEdit(briefJson: String, instruction: String) =
         if (rejected) EditPlan("", rejected = true) else if (layoutOnly) EditPlan(instruction, layoutOnly = true) else base.planEdit(briefJson, instruction)
 }
 
 class ScriptedClassifier : CommentClassifier {
     @Volatile var reject: String? = null
-    override fun classify(comment: String) = reject?.let { Classification.Reject(it) } ?: Classification.Allow
+    @Volatile var fail = false
+    val seen = java.util.concurrent.CopyOnWriteArrayList<String>()
+    override fun classify(comment: String): Classification {
+        seen += comment
+        if (fail) throw com.photowidget.server.web.ApiException.upstreamFailed()
+        return reject?.let { Classification.Reject(it) } ?: Classification.Allow
+    }
 }
 
 @TestConfiguration
@@ -141,7 +149,7 @@ class RoundsTest(
 
     @BeforeEach
     fun reset() {
-        provider.reset(); brief.layoutOnly = false; classifier.reject = null
+        provider.reset(); brief.layoutOnly = false; classifier.reject = null; classifier.fail = false; classifier.seen.clear(); brief.lastRequest = null
         clock.now = Instant.parse("2026-12-19T13:41:00Z")
     }
 
@@ -167,8 +175,8 @@ class RoundsTest(
         val sid = newSession(); val pid = addPhoto(sid); saveSurvey(sid); return sid to pid
     }
 
-    private fun startRound(sid: String, pid: String, key: String? = key()): ResultActions {
-        val req = post("/api/sessions/$sid/rounds").contentType(MediaType.APPLICATION_JSON).content("""{"photoId":"$pid"}""")
+    private fun startRound(sid: String, pid: String, key: String? = key(), body: String = """{"photoId":"$pid"}"""): ResultActions {
+        val req = post("/api/sessions/$sid/rounds").contentType(MediaType.APPLICATION_JSON).content(body)
         if (key != null) req.header("Idempotency-Key", key)
         return mvc.perform(req)
     }
@@ -220,16 +228,88 @@ class RoundsTest(
         return sid to chr
     }
 
+    // ---------- 다시 뽑기 요청 글(계약 2.4) ----------
+    private fun withRequest(pid: String, request: String) =
+        """{"photoId":"$pid","request":${tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(request)}}"""
+
+    @Test
+    fun `요청 글은 정규화돼 저장되고 Brief 입력에 줄바꿈 없이 전달된다, 요청 없으면 null`() {
+        val (sid, pid) = ready(); classifier.seen.clear()
+        runRound(sid, pid)
+        assertNull(brief.lastRequest); assertTrue(classifier.seen.isEmpty())
+        val rid = read(startRound(sid, pid, body = withRequest(pid, "  더 둥글게\n눈은 크게  ")).andExpect(status().isAccepted).text(), "$.roundId") as String
+        waitDone { roundJson(rid) }
+        assertEquals("더 둥글게 눈은 크게", brief.lastRequest)
+        assertEquals(listOf("더 둥글게 눈은 크게"), classifier.seen)
+        assertEquals("더 둥글게 눈은 크게", repo.findRound(rid)!!.requestText)
+    }
+
+    @Test
+    fun `빈 요청·공백만은 없는 것으로 보고 분류기를 부르지 않는다`() {
+        val (sid, pid) = ready(); classifier.seen.clear()
+        val rid = read(startRound(sid, pid, body = withRequest(pid, "   ")).andExpect(status().isAccepted).text(), "$.roundId") as String
+        waitDone { roundJson(rid) }
+        assertNull(repo.findRound(rid)!!.requestText); assertNull(brief.lastRequest); assertTrue(classifier.seen.isEmpty())
+    }
+
+    @Test
+    fun `요청 글 301자와 제어 문자는 400 field=request 이고 분류기를 부르지 않는다`() {
+        val (sid, pid) = ready(); classifier.seen.clear()
+        startRound(sid, pid, body = withRequest(pid, "가".repeat(301))).andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.error.detail.field").value("request"))
+        startRound(sid, pid, body = withRequest(pid, "가\u0007나")).andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.error.detail.field").value("request"))
+        startRound(sid, pid, body = withRequest(pid, "가".repeat(300))).andExpect(status().isAccepted)
+        assertEquals(1, classifier.seen.size)
+    }
+
+    @Test
+    fun `요청 글 분류 거부는 422 field=request 이고 라운드·차감이 없다`() {
+        val (sid, pid) = ready(); classifier.seen.clear()
+        classifier.reject = "franchise_ip"
+        startRound(sid, pid, body = withRequest(pid, "만화 주인공처럼")).andExpect(status().isUnprocessableContent)
+            .andExpect(jsonPath("$.error.code").value("SAFETY_REJECTED"))
+            .andExpect(jsonPath("$.error.detail.field").value("request")).andExpect(jsonPath("$.error.detail.reason").value("franchise_ip"))
+        val s = session(sid)
+        assertEquals(emptyList<Any>(), read(s, "$.rounds")); assertNull(read(s, "$.activeJob")); assertEquals(0, read(s, "$.quota.roundsUsed"))
+    }
+
+    @Test
+    fun `요청 글 분류 실패는 502 이고 라운드·차감이 없다`() {
+        val (sid, pid) = ready(); classifier.seen.clear()
+        classifier.fail = true
+        startRound(sid, pid, body = withRequest(pid, "더 둥글게")).andExpect(status().isBadGateway)
+        val s = session(sid)
+        assertEquals(emptyList<Any>(), read(s, "$.rounds")); assertEquals(0, read(s, "$.quota.roundsUsed"))
+    }
+
+    @Test
+    fun `같은 키 재요청은 분류기를 다시 부르지 않는다, 횟수가 찬 뒤에는 분류 전에 409`() {
+        val (sid, pid) = ready(); classifier.seen.clear()
+        val k = key()
+        val rid = read(startRound(sid, pid, k, withRequest(pid, "더 둥글게")).andExpect(status().isAccepted).text(), "$.roundId") as String
+        assertEquals(rid, read(startRound(sid, pid, k, withRequest(pid, "더 둥글게")).andExpect(status().isAccepted).text(), "$.roundId"))
+        assertEquals(1, classifier.seen.size)
+        waitDone { roundJson(rid) }
+        repeat(QuotaPolicy.ROUNDS_MAX - 1) { runRound(sid, pid) }
+        classifier.seen.clear()
+        startRound(sid, pid, body = withRequest(pid, "또 해줘")).andExpect(status().isConflict)
+            .andExpect(jsonPath("$.error.code").value("QUOTA_EXCEEDED"))
+        assertTrue(classifier.seen.isEmpty())
+    }
+
     // ---------- 횟수·라운드 ----------
     @Test
-    fun `3번째 라운드는 409 QUOTA_EXCEEDED 이고 roundsUsed 는 2 그대로 (다른 사진 포함)`() {
+    fun `총 횟수를 넘긴 라운드는 409 QUOTA_EXCEEDED 이고 roundsUsed 는 상한 그대로 (다른 사진 포함)`() {
+        val max = QuotaPolicy.ROUNDS_MAX
+        assertEquals(5, max)
         val (sid, pid) = ready()
-        runRound(sid, pid)
+        repeat(max - 1) { runRound(sid, pid) }
         runRound(sid, addPhoto(sid))
         startRound(sid, pid).andExpect(status().isConflict)
             .andExpect(jsonPath("$.error.code").value("QUOTA_EXCEEDED")).andExpect(jsonPath("$.error.detail.kind").value("round"))
         val q = read(session(sid), "$.quota") as Map<*, *>
-        assertEquals(2, q["roundsUsed"]); assertEquals(0, q["roundsLeft"])
+        assertEquals(max, q["roundsUsed"]); assertEquals(0, q["roundsLeft"])
     }
 
     @Test
@@ -534,7 +614,7 @@ class RoundsTest(
         assertEquals(chr, read(s, "$.characterId")); assertNull(read(s, "$.activeJob"))
         assertEquals(listOf(pid), read(s, "$.photos[*].photoId"))
         assertEquals(
-            mapOf("roundsUsed" to 1, "roundsMax" to 2, "roundsLeft" to 1, "editsUsed" to 1, "editsMax" to 5, "editsLeft" to 4),
+            mapOf("roundsUsed" to 1, "roundsMax" to QuotaPolicy.ROUNDS_MAX, "roundsLeft" to QuotaPolicy.ROUNDS_MAX - 1, "editsUsed" to 1, "editsMax" to 5, "editsLeft" to 4),
             read(s, "$.quota"),
         )
     }
