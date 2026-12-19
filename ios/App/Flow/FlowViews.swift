@@ -1,0 +1,174 @@
+import PhotosUI
+import SwiftUI
+
+// 화면들은 모델을 읽고 호출만 한다. 횟수 판단은 서버 quota(roundsLeft) 만 본다.
+
+struct ChipButton: View {
+    let title: String
+    let isOn: Bool
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.subheadline).lineLimit(1).minimumScaleFactor(0.8)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(isOn ? Color.accentColor : Color(.secondarySystemBackground), in: Capsule())
+                .foregroundStyle(isOn ? Color.white : Color.primary)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct Section_<Content: View>: View {
+    let title: String
+    @ViewBuilder var content: Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.headline)
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct EntryView: View {
+    let model: FlowModel
+    var body: some View {
+        VStack(spacing: 20) {
+            Spacer()
+            Image(systemName: "sparkles").font(.system(size: 56)).foregroundStyle(.tint)
+            Text("나만의 캐릭터 위젯 만들기").font(.title.bold()).multilineTextAlignment(.center)
+            Text("사진으로 캐릭터를 만들어 보세요!").font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Spacer()
+            Button { model.goConsent() } label: { Text("시작하기").frame(maxWidth: .infinity) }
+                .buttonStyle(.borderedProminent).controlSize(.large)
+        }
+        .padding(24)
+    }
+}
+
+struct ConsentView: View {
+    let model: FlowModel
+    @State private var agreed = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("시작하기 전에 알려드려요").font(.title2.bold())
+            note("photo.on.rectangle", "고른 사진은 캐릭터를 만들기 위해 외부 AI 서비스로 전송돼요.")
+            note("trash", "사진과 결과는 데모가 끝난 뒤 삭제돼요.")
+            note("person.crop.circle.badge.xmark", "사람이 찍힌 사진은 받지 않아요. 사물·식물·동물 사진을 골라 주세요.")
+            Spacer()
+            Toggle("위 내용을 확인했고 동의해요", isOn: $agreed)
+            Button { model.agree() } label: { Text("계속").frame(maxWidth: .infinity) }
+                .buttonStyle(.borderedProminent).controlSize(.large).disabled(!agreed)
+        }
+        .padding(24)
+    }
+    private func note(_ icon: String, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon).frame(width: 28).foregroundStyle(.tint)
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+struct PhotoStepView: View {
+    let model: FlowModel
+    @State private var item: PhotosPickerItem?
+    var body: some View {
+        VStack(spacing: 16) {
+            Text("캐릭터로 만들 사진을 골라 주세요").font(.title2.bold()).multilineTextAlignment(.center)
+            ZStack {
+                RoundedRectangle(cornerRadius: 20).fill(Color(.secondarySystemBackground))
+                if let img = model.photoImage {
+                    Image(uiImage: img).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 20))
+                } else {
+                    Image(systemName: "photo").font(.system(size: 48)).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxHeight: 320)
+            PhotosPicker(selection: $item, matching: .images) {
+                Label("사진 앱에서 고르기", systemImage: "photo.on.rectangle").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered).controlSize(.large)
+            Button { model.setPhoto(data: SamplePhoto.jpegData()) } label: { Text("샘플 사진 쓰기").frame(maxWidth: .infinity) }
+                .buttonStyle(.bordered).controlSize(.large)
+            Spacer(minLength: 0)
+            Button { Task { await model.submitPhoto() } } label: {
+                Text(model.busy ? "올리는 중…" : "다음").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent).controlSize(.large).disabled(model.photoImage == nil || model.busy)
+        }
+        .padding(24)
+        .onChange(of: item) { _, new in
+            guard let new else { return }
+            Task {
+                if let data = try? await new.loadTransferable(type: Data.self), let jpeg = SamplePhoto.prepared(data) {
+                    model.setPhoto(data: jpeg)
+                } else {
+                    model.message = "사진을 읽지 못했어요. 다른 사진을 골라 주세요."
+                }
+            }
+        }
+    }
+}
+
+struct SurveyView: View {
+    @Bindable var model: FlowModel
+    private let styles: [(CharacterStyle, String)] = [(.cute_3d, "귀여운 3D"), (.watercolor, "수채화"), (.flat_minimal, "플랫 미니멀"), (.pixel, "픽셀")]
+    private let moods: [(String, String)] = [("bright", "밝은"), ("calm", "차분한"), ("lively", "활기찬"), ("cozy", "포근한")]
+    private let widgetNames: [(WidgetKind, String)] = [(.todo, "할 일"), (.dday, "디데이"), (.calendar, "캘린더")]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                Text("어떤 캐릭터를 원하세요?").font(.title2.bold())
+                Section_(title: "만들 위젯") {
+                    HStack { ForEach(widgetNames, id: \.0) { k, name in
+                        ChipButton(title: name, isOn: model.survey.widgets.contains(k)) { toggle(k) }
+                    } }
+                }
+                Section_(title: "스타일") { wrap { ForEach(styles, id: \.0) { s, name in
+                    ChipButton(title: name, isOn: model.survey.style == s) { model.survey.style = s }
+                } } }
+                Section_(title: "분위기") { wrap { ForEach(moods, id: \.0) { m, name in
+                    ChipButton(title: name, isOn: model.survey.mood == m) { model.survey.mood = m }
+                } } }
+                Section_(title: "하고 싶은 말 (선택)") {
+                    TextField("예: 깻잎 두 장을 겹쳐 하트 모양 캐릭터로", text: $model.survey.comment, axis: .vertical)
+                        .lineLimit(2...4).textFieldStyle(.roundedBorder)
+                }
+                Button { Task { await model.submitSurvey() } } label: {
+                    Text(model.busy ? "준비 중…" : "캐릭터 만들기").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent).controlSize(.large)
+                .disabled(model.survey.widgets.isEmpty || model.busy)
+            }
+            .padding(24)
+        }
+    }
+    private func toggle(_ k: WidgetKind) {
+        if let i = model.survey.widgets.firstIndex(of: k) { model.survey.widgets.remove(at: i) } else { model.survey.widgets.append(k) }
+    }
+    private func wrap<C: View>(@ViewBuilder _ c: () -> C) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) { HStack { c() } }
+    }
+}
+
+struct SelectedView: View {
+    let model: FlowModel
+    var body: some View {
+        VStack(spacing: 20) {
+            Spacer()
+            Text("이 캐릭터로 정했어요!").font(.title2.bold())
+            if let img = model.chosenImage {
+                Image(uiImage: img).resizable().scaledToFit().frame(maxHeight: 280)
+            }
+            Spacer()
+            // 다음 조각(Home)이 이어 붙일 자리.
+            Button {} label: { Text("위젯 세트로 넘어가기").frame(maxWidth: .infinity) }
+                .buttonStyle(.borderedProminent).controlSize(.large).disabled(true)
+            Text("다음 단계에서 열려요").font(.footnote).foregroundStyle(.secondary)
+            Button("처음부터 다시") { model.restart() }.buttonStyle(.bordered)
+        }
+        .padding(24)
+    }
+}
