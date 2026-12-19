@@ -1,11 +1,12 @@
 import Foundation
 import Observation
 import UIKit
+import WidgetKit
 
 /// 사진 → 설문 → 생성 대기 → 후보 → 선택 흐름의 상태. 횟수는 서버 `quota` 만 따른다.
 @MainActor @Observable
 final class FlowModel {
-    enum Step { case restoring, entry, consent, photo, survey, waiting, candidates, selected }
+    enum Step { case restoring, entry, consent, photo, survey, waiting, candidates, selected, home }
 
     private(set) var step: Step = .entry
     private(set) var photoImage: UIImage?
@@ -19,19 +20,27 @@ final class FlowModel {
     var message: String?
     var fieldErrors: [String: String] = [:]   // styleText / moodText / comment → 서버 메시지
     var busy = false
+    private(set) var home: HomeModel?
 
     private let api: CharacterApi
     private let defaults: UserDefaults
+    private let store: SharedStore?
+    private let reloadWidgets: () -> Void
     private var sessionId: String?
+    private var characterId: String?
     private var photoId: String?
     private var photoData: Data?
     private var rerollWithNewPhoto = false
     private var pollTask: Task<Void, Never>?
     private static let sessionKey = "flow.sessionId"
+    private static let homeCharacterKey = "home.characterId"   // 위젯 저장소에 올라간 캐릭터
 
-    init(api: CharacterApi, defaults: UserDefaults = .standard) {
+    init(api: CharacterApi, defaults: UserDefaults = .standard, store: SharedStore? = SharedStore(),
+         reloadWidgets: @escaping () -> Void = { WidgetCenter.shared.reloadAllTimelines() }) {
         self.api = api
         self.defaults = defaults
+        self.store = store
+        self.reloadWidgets = reloadWidgets
         self.sessionId = defaults.string(forKey: Self.sessionKey)
     }
 
@@ -61,7 +70,10 @@ final class FlowModel {
 
     /// 앱을 다시 열었을 때: 세션 조회 한 번으로 제자리를 찾는다.
     func restore() async {
-        guard let id = sessionId else { step = .entry; return }
+        guard let id = sessionId else {
+            if hasStoredCharacter { openHome() } else { step = .entry }
+            return
+        }
         step = .restoring
         do {
             let s = try await api.session(sessionId: id)
@@ -70,6 +82,11 @@ final class FlowModel {
             if let sv = s.survey { survey = sv }
             if let job = s.activeJob, job.kind == "round" {
                 waitStart = Date(); step = .waiting; startPolling(roundId: job.id); return
+            }
+            characterId = s.characterId
+            // 이미 위젯에 올린 캐릭터를 그대로 쓰는 세션이면 곧바로 Home.
+            if let cid = s.characterId, cid == defaults.string(forKey: Self.homeCharacterKey), hasStoredCharacter {
+                openHome(); return
             }
             if let cid = s.characterId {
                 let c = try await api.character(characterId: cid)
@@ -123,10 +140,39 @@ final class FlowModel {
     func chooseSelected() async {
         guard let sid = sessionId, let cid = selectedCandidateId else { return }
         await run {
-            _ = try await self.api.select(sessionId: sid, candidateId: cid)
+            let info = try await self.api.select(sessionId: sid, candidateId: cid)
+            self.characterId = info.characterId
             self.chosenImage = self.images[cid]
             self.step = .selected
         }
+    }
+
+    /// 위젯 세트로: 채택한 캐릭터와 팔레트를 받아 공유 저장소에 쓰고 위젯을 갱신한다.
+    func goHome() async {
+        guard let cid = characterId else { return }
+        await run {
+            guard let store = self.store else {
+                self.message = "위젯과 데이터를 나누는 저장소를 열지 못했어요."
+                return
+            }
+            let info = try await self.api.character(characterId: cid)
+            guard let url = info.adoptedAssetUrl else { throw ApiError(status: 404, code: ApiError.notFound, message: "캐릭터 이미지를 찾을 수 없어요.", detail: nil) }
+            let png = try await self.api.assetData(assetUrl: url)
+            try HomeLogic.store(character: png, palette: info.palette, in: store)
+            self.defaults.set(cid, forKey: Self.homeCharacterKey)
+            self.reloadWidgets()
+            self.openHome()
+        }
+    }
+
+    /// 저장소에 캐릭터가 있으면 Home 에서 다시 시작할 수 있다.
+    var hasStoredCharacter: Bool { store?.readCharacter() != nil && store?.readData() != nil }
+    func returnHome() { if hasStoredCharacter { openHome() } }
+
+    private func openHome() {
+        message = nil
+        home = HomeModel(store: store, reload: reloadWidgets)
+        step = .home
     }
 
     func restart() {
@@ -244,7 +290,7 @@ final class FlowModel {
             setPhoto(data: sample); step = .survey
             survey.style = .custom; survey.styleText = "거부될 만화 캐릭터"
             await submitSurvey()
-        case "waiting", "candidates", "exhausted", "selected":
+        case "waiting", "candidates", "exhausted", "selected", "home", "home-edit", "home-guide":
             setPhoto(data: sample)
             await submitPhoto2(sample)
             if name == "waiting" { return }
@@ -253,9 +299,14 @@ final class FlowModel {
                 await rerollSamePhoto()
                 await waitFor(.waiting); await waitFor(.candidates)
             }
-            if name == "selected", let first = round?.candidates.first(where: { $0.status == .succeeded }) {
+            if name == "selected" || name.hasPrefix("home"), let first = round?.candidates.first(where: { $0.status == .succeeded }) {
                 selectedCandidateId = first.candidateId
                 await chooseSelected()
+            }
+            if name.hasPrefix("home") {
+                await goHome()
+                if name == "home-edit" { home?.demoEdit() }
+                if name == "home-guide" { home?.showGuide = true }
             }
         default: step = .entry
         }

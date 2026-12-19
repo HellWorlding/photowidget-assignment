@@ -41,6 +41,9 @@ struct EntryView: View {
             Spacer()
             Button { model.goConsent() } label: { Text("시작하기").frame(maxWidth: .infinity) }
                 .buttonStyle(.borderedProminent).controlSize(.large)
+            if model.hasStoredCharacter {
+                Button("내 위젯 세트로 돌아가기") { model.returnHome() }.buttonStyle(.bordered)
+            }
         }
         .padding(24)
     }
@@ -196,10 +199,8 @@ struct SelectedView: View {
                 Image(uiImage: img).resizable().scaledToFit().frame(maxHeight: 280)
             }
             Spacer()
-            // 다음 조각(Home)이 이어 붙일 자리.
-            Button {} label: { Text("위젯 세트로 넘어가기").frame(maxWidth: .infinity) }
-                .buttonStyle(.borderedProminent).controlSize(.large).disabled(true)
-            Text("다음 단계에서 열려요").font(.footnote).foregroundStyle(.secondary)
+            Button { Task { await model.goHome() } } label: { Text("위젯 세트로 넘어가기").frame(maxWidth: .infinity) }
+                .buttonStyle(.borderedProminent).controlSize(.large).disabled(model.busy)
             Button("처음부터 다시") { model.restart() }.buttonStyle(.bordered)
         }
         .padding(24)
