@@ -4,6 +4,7 @@ import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import com.photowidget.server.session.CUSTOM
 import java.awt.Color
 import java.awt.RenderingHints
 import java.awt.image.BufferedImage
@@ -17,18 +18,22 @@ val BASE_NEGATIVES = listOf(
     "text", "letters", "watermark", "sexual", "violent", "real person likeness", "existing franchise character",
 )
 
+private fun jsonStr(t: String?) = if (t == null) "null" else "\"" + t.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
 /** 설문에서 바로 만든 기본 Brief. LLM 을 부르지 않는다. 진짜 구현이 실패했을 때의 대체로도 쓴다. */
 class FakeBriefGenerator : BriefGenerator {
     override fun generate(input: BriefInput): GeneratedBrief {
         val s = input.survey
+        // 고정 칩은 옛 문구 그대로, 사용자 글은 따옴표로 감싼 서술어로만 쓴다.
+        val styleDesc = if (s.style == CUSTOM) "in the style of ${s.effectiveStyle}," else s.style
         val variations = listOf("smiling, front view", "waving one hand", "winking, slightly tilted")
         val prompts = variations.map {
-            "A ${s.style} character illustration based on the reference photo. Mood: ${s.mood}. $it. " +
+            "A $styleDesc character illustration based on the reference photo. Mood: ${s.effectiveMood}. $it. " +
                 "Full body, centered, 10% margin. Transparent background. Sticker-like clean edges. No text. " +
                 "Avoid: ${BASE_NEGATIVES.joinToString(", ")}."
         }
         val palette = Palette("#E8571E", "#5E8C3A", "#FFF4E8", "#3A2A20")
-        val json = """{"briefVersion":1,"source":"default","style":"${s.style}"}"""
+        val json = """{"briefVersion":1,"source":"default","style":"${s.style}","styleText":${jsonStr(s.styleText)},"moodText":${jsonStr(s.moodText)}}"""
         return GeneratedBrief(json, palette, prompts)
     }
 

@@ -28,6 +28,12 @@ class ApiException(
             HttpStatus.CONFLICT, "JOB_IN_PROGRESS", "아직 만들고 있어요. 끝나면 다시 시도해 주세요.", mapOf("jobId" to jobId),
         )
 
+        /** [field] 가 있으면 설문 저장의 거부(계약 2.3): 메시지·detail 이 다르다. 없으면 수정 경로의 기존 모양. */
+        fun safetyRejected(reason: String, field: String) = ApiException(
+            HttpStatus.UNPROCESSABLE_CONTENT, "SAFETY_REJECTED", "이 내용으로는 만들 수 없어요.",
+            mapOf("reason" to reason, "field" to field),
+        )
+
         fun safetyRejected(reason: String) = ApiException(
             HttpStatus.UNPROCESSABLE_CONTENT, "SAFETY_REJECTED", "이 요청으로는 만들 수 없어요. 횟수는 줄지 않았어요.",
             mapOf("reason" to reason),
