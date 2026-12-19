@@ -38,6 +38,8 @@ abstract class AccessGuardBase(val mvc: MockMvc) {
     fun surveyReq(sid: String) = put("/api/sessions/$sid/survey").contentType(MediaType.APPLICATION_JSON).content(survey)
     fun roundReq(sid: String, pid: String = "pho_x") = post("/api/sessions/$sid/rounds").header("Idempotency-Key", "k1")
         .contentType(MediaType.APPLICATION_JSON).content("""{"photoId":"$pid"}""")
+    fun uploadReq(sid: String, bytes: ByteArray = TestImages.jpeg(10, 10)) = multipart("/api/sessions/$sid/photos")
+        .file(MockMultipartFile("file", "a.jpg", "image/jpeg", bytes)).param("consent", "true")
     fun editReq(chr: String = "chr_x") = post("/api/characters/$chr/edits").header("Idempotency-Key", "k1")
         .contentType(MediaType.APPLICATION_JSON).content("""{"instruction":"리본","baseVersion":1}""")
 
@@ -71,6 +73,16 @@ class AccessGuardTest(@Autowired mvc: MockMvc) : AccessGuardBase(mvc) {
     }
 
     @Test
+    fun `사진 업로드도 코드가 필요하다 - 없거나 틀리면 401, 권한이 다르면 403, 맞으면 201`() {
+        val sid = newSession()
+        mvc.perform(uploadReq(sid)).isError(401, "UNAUTHORIZED", "접근 코드가 필요해요.")
+        mvc.perform(uploadReq(sid).header("X-Demo-Access-Code", "wrong")).isError(401, "UNAUTHORIZED", "접근 코드가 필요해요.")
+        mvc.perform(uploadReq(sid).with(user("someone").authorities(SimpleGrantedAuthority("OTHER"))))
+            .isError(403, "FORBIDDEN", "이 기능을 쓸 권한이 없어요.")
+        mvc.perform(uploadReq(sid).header("X-Demo-Access-Code", GUARD_CODE)).andExpect(status().isCreated)
+    }
+
+    @Test
     fun `비ASCII 접근 코드는 401`() {
         val sid = newSession()
         mvc.perform(surveyReq(sid).header("X-Demo-Access-Code", "한글")).isError(401, "UNAUTHORIZED", "접근 코드가 필요해요.")
@@ -92,7 +104,7 @@ class AccessGuardTest(@Autowired mvc: MockMvc) : AccessGuardBase(mvc) {
         mvc.perform(surveyReq(sid).header("X-Demo-Access-Code", GUARD_CODE)).andExpect(status().isOk)
         val photo = TestImages.jpeg(100, 80)
         val pid: String = JsonPath.read(
-            mvc.perform(multipart("/api/sessions/$sid/photos").file(MockMultipartFile("file", "a.jpg", "image/jpeg", photo)).param("consent", "true"))
+            mvc.perform(uploadReq(sid, photo).header("X-Demo-Access-Code", GUARD_CODE))
                 .andExpect(status().isCreated).andReturn().response.contentAsString, "$.photoId")
         mvc.perform(roundReq(sid, pid).header("X-Demo-Access-Code", GUARD_CODE)).andExpect(status().isAccepted)
             .andExpect(jsonPath("$.status").value("PENDING"))
@@ -101,10 +113,8 @@ class AccessGuardTest(@Autowired mvc: MockMvc) : AccessGuardBase(mvc) {
     }
 
     @Test
-    fun `조회·세션 생성·업로드·자산은 코드 없이 그대로`() {
+    fun `조회·세션 생성·자산은 코드 없이 그대로`() {
         val sid = newSession()
-        mvc.perform(multipart("/api/sessions/$sid/photos").file(MockMultipartFile("file", "a.jpg", "image/jpeg", TestImages.jpeg(10, 10))).param("consent", "true"))
-            .andExpect(status().isCreated)
         mvc.perform(get("/api/sessions/$sid")).andExpect(status().isOk)
         mvc.perform(get("/api/rounds/rnd_none")).andExpect(status().isNotFound).andExpect(jsonPath("$.error.code").value("NOT_FOUND"))
         mvc.perform(get("/api/assets/ast_none.png")).andExpect(status().isNotFound).andExpect(jsonPath("$.error.code").value("NOT_FOUND"))

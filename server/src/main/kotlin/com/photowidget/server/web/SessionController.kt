@@ -1,5 +1,6 @@
 package com.photowidget.server.web
 
+import com.photowidget.server.analysis.PhotoAnalysis
 import com.photowidget.server.session.CUSTOM
 import com.photowidget.server.session.CUSTOM_TEXT_MAX
 import com.photowidget.server.session.Quota
@@ -27,7 +28,7 @@ import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.multipart.MultipartFile
 
 data class CreatedSession(val sessionId: String, val createdAt: String, val quota: Quota)
-data class PhotoCreated(val photoId: String, val analysis: Any? = null)
+data class PhotoCreated(val photoId: String, val analysis: PhotoAnalysis? = null)
 data class SurveyRequest(
     val widgets: List<String>?, val style: String?, val mood: String?, val comment: String?,
     val styleText: String? = null, val moodText: String? = null,
@@ -41,11 +42,12 @@ class SessionController(private val service: SessionService) {
 
     @PostMapping("/api/sessions/{sessionId}/photos", consumes = [MediaType.MULTIPART_FORM_DATA_VALUE])
     @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize(Authorities.REQUIRES_FREE_TIER)
     fun upload(
         @PathVariable sessionId: String,
         @RequestParam(required = false) file: MultipartFile?,
         @RequestParam(required = false) consent: String?,
-    ): PhotoCreated = PhotoCreated(service.addPhoto(sessionId, consent, file?.bytes))
+    ): PhotoCreated = service.addPhoto(sessionId, consent, file?.bytes).let { PhotoCreated(it.photoId, it.analysis) }
 
     @PutMapping("/api/sessions/{sessionId}/survey")
     @PreAuthorize(Authorities.REQUIRES_FREE_TIER)
