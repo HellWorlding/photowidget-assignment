@@ -126,23 +126,56 @@ struct SurveyView: View {
                         ChipButton(title: name, isOn: model.survey.widgets.contains(k)) { toggle(k) }
                     } }
                 }
-                Section_(title: "스타일") { wrap { ForEach(styles, id: \.0) { s, name in
-                    ChipButton(title: name, isOn: model.survey.style == s) { model.survey.style = s }
-                } } }
-                Section_(title: "분위기") { wrap { ForEach(moods, id: \.0) { m, name in
-                    ChipButton(title: name, isOn: model.survey.mood == m) { model.survey.mood = m }
-                } } }
+                Section_(title: "스타일") {
+                    wrap { ForEach(styles, id: \.0) { s, name in
+                        ChipButton(title: name, isOn: model.survey.style == s) { model.survey.style = s }
+                    }
+                    ChipButton(title: "기타", isOn: model.survey.style == .custom) { model.survey.style = .custom } }
+                    if model.survey.style == .custom {
+                        customField("예: 크레파스 낙서", text: $model.survey.styleText, field: "styleText")
+                    }
+                }
+                Section_(title: "분위기") {
+                    wrap { ForEach(moods, id: \.0) { m, name in
+                        ChipButton(title: name, isOn: model.survey.mood == m) { model.survey.mood = m }
+                    }
+                    ChipButton(title: "기타", isOn: model.survey.mood == Survey.customMood) { model.survey.mood = Survey.customMood } }
+                    if model.survey.mood == Survey.customMood {
+                        customField("예: 비 오는 오후", text: $model.survey.moodText, field: "moodText")
+                    }
+                }
                 Section_(title: "하고 싶은 말 (선택)") {
                     TextField("예: 깻잎 두 장을 겹쳐 하트 모양 캐릭터로", text: $model.survey.comment, axis: .vertical)
                         .lineLimit(2...4).textFieldStyle(.roundedBorder)
+                        .onChange(of: model.survey.comment) { _, _ in model.fieldErrors["comment"] = nil }
+                    errorLine("comment")
                 }
                 Button { Task { await model.submitSurvey() } } label: {
                     Text(model.busy ? "준비 중…" : "캐릭터 만들기").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent).controlSize(.large)
-                .disabled(model.survey.widgets.isEmpty || model.busy)
+                .disabled(model.survey.widgets.isEmpty || !model.survey.customTextsReady || model.busy)
             }
             .padding(24)
+        }
+    }
+    /// [기타] 를 눌렀을 때 칩 줄 아래에 열리는 한 줄 입력 칸. 30자까지, 줄바꿈 없음.
+    private func customField(_ placeholder: String, text: Binding<String?>, field: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            TextField(placeholder, text: Binding(
+                get: { text.wrappedValue ?? "" },
+                set: { new in
+                    let one = new.replacingOccurrences(of: "\n", with: "")
+                    text.wrappedValue = String(one.prefix(Survey.customMax))
+                    model.fieldErrors[field] = nil
+                }))
+                .textFieldStyle(.roundedBorder).submitLabel(.done)
+            errorLine(field)
+        }
+    }
+    @ViewBuilder private func errorLine(_ field: String) -> some View {
+        if let m = model.fieldErrors[field] {
+            Text(m).font(.footnote).foregroundStyle(.red)
         }
     }
     private func toggle(_ k: WidgetKind) {

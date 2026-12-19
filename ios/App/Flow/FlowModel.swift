@@ -17,6 +17,7 @@ final class FlowModel {
     var survey = Survey(widgets: WidgetKind.allCases, style: .cute_3d, mood: "bright", comment: "")
     var selectedCandidateId: String?
     var message: String?
+    var fieldErrors: [String: String] = [:]   // styleText / moodText / comment → 서버 메시지
     var busy = false
 
     private let api: CharacterApi
@@ -108,7 +109,11 @@ final class FlowModel {
     func submitSurvey() async {
         await run {
             let sid = try await self.ensureSession()
-            self.survey = try await self.api.saveSurvey(sessionId: sid, survey: self.survey)
+            self.fieldErrors = [:]
+            let saved = try await self.api.saveSurvey(sessionId: sid, survey: self.survey.forUpload)
+            // 적던 글은 칩을 바꿔도 남겨 둔다.
+            self.survey.styleText = self.survey.styleText ?? saved.styleText
+            self.survey.moodText = self.survey.moodText ?? saved.moodText
             try await self.beginRound()
         }
     }
@@ -139,7 +144,14 @@ final class FlowModel {
         busy = true; message = nil
         defer { busy = false }
         do { try await work() }
-        catch { message = errorText(error) }
+        catch {
+            if let e = error as? ApiError, e.code == "SAFETY_REJECTED",
+               let f = e.detailString("field"), ["styleText", "moodText", "comment"].contains(f) {
+                fieldErrors[f] = e.message   // 칸 아래에만 보여 준다. 설문 화면에 머문다.
+            } else {
+                message = errorText(error)
+            }
+        }
     }
 
     private func errorText(_ e: Error) -> String {
@@ -225,6 +237,13 @@ final class FlowModel {
         case "consent": step = .consent
         case "photo": setPhoto(data: sample); step = .photo
         case "survey": setPhoto(data: sample); survey.comment = ""; step = .survey
+        case "survey-custom":
+            setPhoto(data: sample); step = .survey
+            survey.style = .custom; survey.styleText = "크레파스 낙서"
+        case "survey-rejected":
+            setPhoto(data: sample); step = .survey
+            survey.style = .custom; survey.styleText = "거부될 만화 캐릭터"
+            await submitSurvey()
         case "waiting", "candidates", "exhausted", "selected":
             setPhoto(data: sample)
             await submitPhoto2(sample)
