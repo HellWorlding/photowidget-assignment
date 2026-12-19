@@ -1,0 +1,1 @@
+{"agentType":"reviewer","isBuiltIn":false,"launchedOnNamedModel":true,"description":"업로드 방어 검토 (실파일 포함)","toolUseId":"toolu_01QsSVsoBTHAfV9fatLDQK1o","spawnDepth":1,"requestShape":"background","requestNonInteractive":true,"model":"opus","pickedEffortModel":"claude-opus-5-5","finished":true}

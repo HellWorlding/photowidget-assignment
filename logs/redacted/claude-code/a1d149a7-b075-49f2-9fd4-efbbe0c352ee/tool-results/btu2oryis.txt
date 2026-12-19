@@ -1,0 +1,731 @@
+     1	diff --git a/server/.gitattributes b/server/.gitattributes
+     2	new file mode 100644
+     3	index 0000000..8af972c
+     4	--- /dev/null
+     5	+++ b/server/.gitattributes
+     6	@@ -0,0 +1,3 @@
+     7	+/gradlew text eol=lf
+     8	+*.bat text eol=crlf
+     9	+*.jar binary
+    10	diff --git a/server/build.gradle.kts b/server/build.gradle.kts
+    11	new file mode 100644
+    12	index 0000000..71ccf81
+    13	--- /dev/null
+    14	+++ b/server/build.gradle.kts
+    15	@@ -0,0 +1,41 @@
+    16	+plugins {
+    17	+	kotlin("jvm") version "2.4.21"
+    18	+	kotlin("plugin.spring") version "2.4.21"
+    19	+	id("org.springframework.boot") version "4.2.1"
+    20	+	id("io.spring.dependency-management") version "1.1.7"
+    21	+}
+    22	+
+    23	+group = "com.photowidget"
+    24	+version = "0.0.1-SNAPSHOT"
+    25	+
+    26	+java {
+    27	+	toolchain {
+    28	+		languageVersion = JavaLanguageVersion.of(21)
+    29	+	}
+    30	+}
+    31	+
+    32	+repositories {
+    33	+	mavenCentral()
+    34	+}
+    35	+
+    36	+dependencies {
+    37	+	implementation("org.springframework.boot:spring-boot-starter-jdbc")
+    38	+	implementation("org.springframework.boot:spring-boot-starter-webmvc")
+    39	+	implementation("org.jetbrains.kotlin:kotlin-reflect")
+    40	+	implementation("tools.jackson.module:jackson-module-kotlin")
+    41	+	runtimeOnly("com.h2database:h2")
+    42	+	testImplementation("org.springframework.boot:spring-boot-starter-jdbc-test")
+    43	+	testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
+    44	+	testImplementation("org.jetbrains.kotlin:kotlin-test-junit5")
+    45	+	testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    46	+}
+    47	+
+    48	+kotlin {
+    49	+	compilerOptions {
+    50	+		freeCompilerArgs.addAll("-Xjsr305=strict")
+    51	+	}
+    52	+}
+    53	+
+    54	+tasks.withType<Test> {
+    55	+	useJUnitPlatform()
+    56	+}
+    57	diff --git a/server/settings.gradle.kts b/server/settings.gradle.kts
+    58	new file mode 100644
+    59	index 0000000..2b5cd2c
+    60	--- /dev/null
+    61	+++ b/server/settings.gradle.kts
+    62	@@ -0,0 +1 @@
+    63	+rootProject.name = "server"
+    64	diff --git a/server/src/main/kotlin/com/photowidget/server/ServerApplication.kt b/server/src/main/kotlin/com/photowidget/server/ServerApplication.kt
+    65	new file mode 100644
+    66	index 0000000..4b76c7a
+    67	--- /dev/null
+    68	+++ b/server/src/main/kotlin/com/photowidget/server/ServerApplication.kt
+    69	@@ -0,0 +1,11 @@
+    70	+package com.photowidget.server
+    71	+
+    72	+import org.springframework.boot.autoconfigure.SpringBootApplication
+    73	+import org.springframework.boot.runApplication
+    74	+
+    75	+@SpringBootApplication
+    76	+class ServerApplication
+    77	+
+    78	+fun main(args: Array<String>) {
+    79	+    runApplication<ServerApplication>(*args)
+    80	+}
+    81	diff --git a/server/src/main/kotlin/com/photowidget/server/config/AppProperties.kt b/server/src/main/kotlin/com/photowidget/server/config/AppProperties.kt
+    82	new file mode 100644
+    83	index 0000000..05ce45f
+    84	--- /dev/null
+    85	+++ b/server/src/main/kotlin/com/photowidget/server/config/AppProperties.kt
+    86	@@ -0,0 +1,21 @@
+    87	+package com.photowidget.server.config
+    88	+
+    89	+import org.springframework.beans.factory.annotation.Value
+    90	+import org.springframework.stereotype.Component
+    91	+
+    92	+/** 실행 중 생기는 모든 파일(DB, 사진, 자산)의 뿌리 폴더. 설정값 `app.data-dir` 하나로 정한다. */
+    93	+@Component
+    94	+class AppProperties(
+    95	+    @Value("\${app.data-dir}") val dataDir: String,
+    96	+)
+    97	+
+    98	+/**
+    99	+ * 공급자 API 키 자리. 값은 환경변수에서만 읽고, 없으면 빈 문자열이다(이 조각은 키 없이 뜬다).
+   100	+ * toString 을 막아 로그에 키가 찍히지 않게 한다.
+   101	+ */
+   102	+@Component
+   103	+class ProviderKeys(
+   104	+    @Value("\${ANTHROPIC_API_KEY:}") val anthropicApiKey: String,
+   105	+) {
+   106	+    override fun toString(): String = "ProviderKeys(***)"
+   107	+}
+   108	diff --git a/server/src/main/kotlin/com/photowidget/server/session/Models.kt b/server/src/main/kotlin/com/photowidget/server/session/Models.kt
+   109	new file mode 100644
+   110	index 0000000..ff59d2a
+   111	--- /dev/null
+   112	+++ b/server/src/main/kotlin/com/photowidget/server/session/Models.kt
+   113	@@ -0,0 +1,21 @@
+   114	+package com.photowidget.server.session
+   115	+
+   116	+/** 계약 1.2. 이 조각은 차감을 하지 않으므로 항상 0 사용이다. 차감은 뒤 조각에서 서버가 계산한다. */
+   117	+data class Quota(
+   118	+    val roundsUsed: Int, val roundsMax: Int, val roundsLeft: Int,
+   119	+    val editsUsed: Int, val editsMax: Int, val editsLeft: Int,
+   120	+) {
+   121	+    companion object {
+   122	+        const val ROUNDS_MAX = 2
+   123	+        const val EDITS_MAX = 5
+   124	+        fun fresh() = Quota(0, ROUNDS_MAX, ROUNDS_MAX, 0, EDITS_MAX, EDITS_MAX)
+   125	+    }
+   126	+}
+   127	+
+   128	+data class Survey(val widgets: List<String>, val style: String, val mood: String, val comment: String)
+   129	+
+   130	+data class SessionRecord(val id: String, val createdAt: String)
+   131	+
+   132	+/** 설문 허용값(계약 2.3). */
+   133	+val STYLES = setOf("cute_3d", "watercolor", "flat_minimal", "pixel")
+   134	+val WIDGETS = setOf("todo", "dday", "calendar")
+   135	diff --git a/server/src/main/kotlin/com/photowidget/server/session/SessionRepository.kt b/server/src/main/kotlin/com/photowidget/server/session/SessionRepository.kt
+   136	new file mode 100644
+   137	index 0000000..57821a1
+   138	--- /dev/null
+   139	+++ b/server/src/main/kotlin/com/photowidget/server/session/SessionRepository.kt
+   140	@@ -0,0 +1,38 @@
+   141	+package com.photowidget.server.session
+   142	+
+   143	+import org.springframework.jdbc.core.simple.JdbcClient
+   144	+import org.springframework.stereotype.Repository
+   145	+import java.util.UUID
+   146	+
+   147	+@Repository
+   148	+class SessionRepository(private val db: JdbcClient) {
+   149	+    fun newId(prefix: String) = prefix + "_" + UUID.randomUUID().toString().replace("-", "").take(16)
+   150	+
+   151	+    fun insertSession(s: SessionRecord) {
+   152	+        db.sql("INSERT INTO sessions(id, created_at) VALUES (?, ?)").params(s.id, s.createdAt).update()
+   153	+    }
+   154	+
+   155	+    fun findSession(id: String): SessionRecord? =
+   156	+        db.sql("SELECT id, created_at FROM sessions WHERE id = ?").param(id)
+   157	+            .query { rs, _ -> SessionRecord(rs.getString("id"), rs.getString("created_at")) }.optional().orElse(null)
+   158	+
+   159	+    fun insertPhoto(id: String, sessionId: String, createdAt: String) {
+   160	+        db.sql("INSERT INTO photos(id, session_id, created_at) VALUES (?, ?, ?)")
+   161	+            .params(id, sessionId, createdAt).update()
+   162	+    }
+   163	+
+   164	+    fun photoIds(sessionId: String): List<String> =
+   165	+        db.sql("SELECT id FROM photos WHERE session_id = ? ORDER BY created_at, id").param(sessionId)
+   166	+            .query(String::class.java).list().filterNotNull()
+   167	+
+   168	+    fun upsertSurvey(sessionId: String, s: Survey) {
+   169	+        db.sql("MERGE INTO surveys(session_id, widgets, style, mood, comment) KEY(session_id) VALUES (?, ?, ?, ?, ?)")
+   170	+            .params(sessionId, s.widgets.joinToString(","), s.style, s.mood, s.comment).update()
+   171	+    }
+   172	+
+   173	+    fun findSurvey(sessionId: String): Survey? =
+   174	+        db.sql("SELECT widgets, style, mood, comment FROM surveys WHERE session_id = ?").param(sessionId)
+   175	+            .query { rs, _ ->
+   176	+                Survey(rs.getString("widgets").split(","), rs.getString("style"), rs.getString("mood"), rs.getString("comment"))
+   177	+            }.optional().orElse(null)
+   178	+}
+   179	diff --git a/server/src/main/kotlin/com/photowidget/server/session/SessionService.kt b/server/src/main/kotlin/com/photowidget/server/session/SessionService.kt
+   180	new file mode 100644
+   181	index 0000000..68e9876
+   182	--- /dev/null
+   183	+++ b/server/src/main/kotlin/com/photowidget/server/session/SessionService.kt
+   184	@@ -0,0 +1,57 @@
+   185	+package com.photowidget.server.session
+   186	+
+   187	+import com.photowidget.server.storage.FileStore
+   188	+import com.photowidget.server.storage.ImageSniffer
+   189	+import com.photowidget.server.web.ApiException
+   190	+import com.photowidget.server.web.MAX_PHOTO_BYTES
+   191	+import org.springframework.stereotype.Service
+   192	+import java.time.Instant
+   193	+import java.time.temporal.ChronoUnit
+   194	+
+   195	+data class SessionView(
+   196	+    val sessionId: String,
+   197	+    val createdAt: String,
+   198	+    val photos: List<Map<String, String>>,
+   199	+    val survey: Survey?,
+   200	+    val rounds: List<Map<String, String>>,
+   201	+    val activeJob: Map<String, String>?,
+   202	+    val characterId: String?,
+   203	+    val quota: Quota,
+   204	+)
+   205	+
+   206	+@Service
+   207	+class SessionService(private val repo: SessionRepository, private val files: FileStore) {
+   208	+    private fun now() = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString()
+   209	+
+   210	+    fun create(): SessionRecord =
+   211	+        SessionRecord(repo.newId("ses"), now()).also(repo::insertSession)
+   212	+
+   213	+    private fun require(sessionId: String): SessionRecord =
+   214	+        repo.findSession(sessionId) ?: throw ApiException.notFound("세션을 찾을 수 없어요.")
+   215	+
+   216	+    fun addPhoto(sessionId: String, consent: String?, bytes: ByteArray?): String {
+   217	+        require(sessionId)
+   218	+        if (consent != "true") throw ApiException.invalid("사진 사용에 동의해 주세요.", "consent")
+   219	+        if (bytes == null) throw ApiException.invalid("사진 파일을 보내 주세요.", "file")
+   220	+        if (bytes.size > MAX_PHOTO_BYTES) throw ApiException.fileTooLarge()
+   221	+        val format = ImageSniffer.sniff(bytes.copyOf(minOf(bytes.size, 16))) ?: throw ApiException.unsupportedMedia()
+   222	+        val photoId = repo.newId("pho")
+   223	+        files.savePhoto(photoId, format, bytes)
+   224	+        repo.insertPhoto(photoId, sessionId, now())
+   225	+        return photoId
+   226	+    }
+   227	+
+   228	+    fun saveSurvey(sessionId: String, s: Survey): Survey {
+   229	+        require(sessionId)
+   230	+        repo.upsertSurvey(sessionId, s)
+   231	+        return s
+   232	+    }
+   233	+
+   234	+    fun view(sessionId: String): SessionView {
+   235	+        val s = require(sessionId)
+   236	+        return SessionView(
+   237	+            s.id, s.createdAt, repo.photoIds(s.id).map { mapOf("photoId" to it) },
+   238	+            repo.findSurvey(s.id), emptyList(), null, null, Quota.fresh(),
+   239	+        )
+   240	+    }
+   241	+}
+   242	diff --git a/server/src/main/kotlin/com/photowidget/server/storage/FileStore.kt b/server/src/main/kotlin/com/photowidget/server/storage/FileStore.kt
+   243	new file mode 100644
+   244	index 0000000..f78e8f9
+   245	--- /dev/null
+   246	+++ b/server/src/main/kotlin/com/photowidget/server/storage/FileStore.kt
+   247	@@ -0,0 +1,49 @@
+   248	+package com.photowidget.server.storage
+   249	+
+   250	+import com.photowidget.server.config.AppProperties
+   251	+import org.springframework.stereotype.Component
+   252	+import java.nio.file.Files
+   253	+import java.nio.file.Path
+   254	+import java.nio.file.StandardCopyOption
+   255	+
+   256	+/**
+   257	+ * 사진과 자산(PNG)을 `<data-dir>/photos`, `<data-dir>/assets` 에 둔다.
+   258	+ * 파일 이름은 서버가 만든 id 뿐이고, id 는 허용 문자만 통과시켜 경로 탈출을 막는다.
+   259	+ */
+   260	+@Component
+   261	+class FileStore(props: AppProperties) {
+   262	+    private val root: Path = Path.of(props.dataDir).toAbsolutePath().normalize()
+   263	+    private val photos: Path = root.resolve("photos")
+   264	+    private val assets: Path = root.resolve("assets")
+   265	+
+   266	+    init {
+   267	+        Files.createDirectories(photos)
+   268	+        Files.createDirectories(assets)
+   269	+    }
+   270	+
+   271	+    fun savePhoto(photoId: String, format: ImageFormat, bytes: ByteArray) {
+   272	+        require(validId(photoId))
+   273	+        write(photos.resolve("$photoId.${format.extension}"), bytes)
+   274	+    }
+   275	+
+   276	+    /** 생성 이미지(자산)를 넣는다. 뒤 조각의 이미지 생성과 테스트가 쓴다. */
+   277	+    fun putAsset(assetId: String, png: ByteArray) {
+   278	+        require(validId(assetId))
+   279	+        write(assets.resolve("$assetId.png"), png)
+   280	+    }
+   281	+
+   282	+    /** 자산 PNG 바이트. 없거나 id 모양이 틀리면 null. */
+   283	+    fun readAsset(assetId: String): ByteArray? {
+   284	+        if (!validId(assetId)) return null
+   285	+        val file = assets.resolve("$assetId.png")
+   286	+        return if (Files.isRegularFile(file)) Files.readAllBytes(file) else null
+   287	+    }
+   288	+
+   289	+    private fun write(target: Path, bytes: ByteArray) {
+   290	+        val tmp = Files.createTempFile(target.parent, ".tmp-", ".part")
+   291	+        Files.write(tmp, bytes)
+   292	+        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
+   293	+    }
+   294	+
+   295	+    private fun validId(id: String) = id.isNotEmpty() && id.length <= 64 && id.all { it.isLetterOrDigit() && it.code < 128 || it == '_' }
+   296	+}
+   297	diff --git a/server/src/main/kotlin/com/photowidget/server/storage/ImageSniffer.kt b/server/src/main/kotlin/com/photowidget/server/storage/ImageSniffer.kt
+   298	new file mode 100644
+   299	index 0000000..e55ec70
+   300	--- /dev/null
+   301	+++ b/server/src/main/kotlin/com/photowidget/server/storage/ImageSniffer.kt
+   302	@@ -0,0 +1,19 @@
+   303	+package com.photowidget.server.storage
+   304	+
+   305	+enum class ImageFormat(val extension: String) { JPEG("jpg"), PNG("png"), HEIC("heic") }
+   306	+
+   307	+/** 파일 앞부분 바이트(매직 넘버)로만 형식을 판정한다. 확장자·Content-Type 은 보지 않는다. */
+   308	+object ImageSniffer {
+   309	+    private val heicBrands = setOf("heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs", "mif1", "msf1")
+   310	+
+   311	+    fun sniff(head: ByteArray): ImageFormat? = when {
+   312	+        startsWith(head, 0xFF, 0xD8, 0xFF) -> ImageFormat.JPEG
+   313	+        startsWith(head, 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A) -> ImageFormat.PNG
+   314	+        head.size >= 12 && String(head, 4, 4, Charsets.ISO_8859_1) == "ftyp" &&
+   315	+            String(head, 8, 4, Charsets.ISO_8859_1) in heicBrands -> ImageFormat.HEIC
+   316	+        else -> null
+   317	+    }
+   318	+
+   319	+    private fun startsWith(head: ByteArray, vararg magic: Int): Boolean =
+   320	+        head.size >= magic.size && magic.indices.all { head[it] == magic[it].toByte() }
+   321	+}
+   322	diff --git a/server/src/main/kotlin/com/photowidget/server/web/ApiError.kt b/server/src/main/kotlin/com/photowidget/server/web/ApiError.kt
+   323	new file mode 100644
+   324	index 0000000..5954c99
+   325	--- /dev/null
+   326	+++ b/server/src/main/kotlin/com/photowidget/server/web/ApiError.kt
+   327	@@ -0,0 +1,35 @@
+   328	+package com.photowidget.server.web
+   329	+
+   330	+import com.fasterxml.jackson.annotation.JsonInclude
+   331	+import org.springframework.http.HttpStatus
+   332	+
+   333	+/** 계약 1.1 의 오류. 컨트롤러·서비스가 던지면 [GlobalExceptionHandler] 가 한 곳에서 응답으로 바꾼다. */
+   334	+class ApiException(
+   335	+    val status: HttpStatus,
+   336	+    val code: String,
+   337	+    override val message: String,
+   338	+    val detail: Map<String, Any>? = null,
+   339	+) : RuntimeException(message) {
+   340	+    companion object {
+   341	+        fun invalid(message: String, field: String) =
+   342	+            ApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", message, mapOf("field" to field))
+   343	+
+   344	+        fun notFound(message: String) = ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND", message)
+   345	+
+   346	+        fun fileTooLarge() = ApiException(
+   347	+            HttpStatus.CONTENT_TOO_LARGE, "FILE_TOO_LARGE", "사진은 10MB 까지 올릴 수 있어요.",
+   348	+            mapOf("maxBytes" to MAX_PHOTO_BYTES),
+   349	+        )
+   350	+
+   351	+        fun unsupportedMedia() = ApiException(
+   352	+            HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE", "JPG, PNG, HEIC 사진만 올릴 수 있어요.",
+   353	+        )
+   354	+    }
+   355	+}
+   356	+
+   357	+const val MAX_PHOTO_BYTES = 10 * 1024 * 1024
+   358	+
+   359	+data class ErrorBody(val error: ErrorPayload)
+   360	+
+   361	+@JsonInclude(JsonInclude.Include.NON_NULL)
+   362	+data class ErrorPayload(val code: String, val message: String, val detail: Map<String, Any>? = null)
+   363	diff --git a/server/src/main/kotlin/com/photowidget/server/web/AssetController.kt b/server/src/main/kotlin/com/photowidget/server/web/AssetController.kt
+   364	new file mode 100644
+   365	index 0000000..b364ab3
+   366	--- /dev/null
+   367	+++ b/server/src/main/kotlin/com/photowidget/server/web/AssetController.kt
+   368	@@ -0,0 +1,18 @@
+   369	+package com.photowidget.server.web
+   370	+
+   371	+import com.photowidget.server.storage.FileStore
+   372	+import org.springframework.http.MediaType
+   373	+import org.springframework.http.ResponseEntity
+   374	+import org.springframework.web.bind.annotation.GetMapping
+   375	+import org.springframework.web.bind.annotation.PathVariable
+   376	+import org.springframework.web.bind.annotation.RestController
+   377	+
+   378	+@RestController
+   379	+class AssetController(private val files: FileStore) {
+   380	+    /** 계약 2.12. 자산 저장소의 PNG 만 내려준다(업로드 원본 사진은 내려주지 않는다). */
+   381	+    @GetMapping("/api/assets/{assetId}.png")
+   382	+    fun get(@PathVariable assetId: String): ResponseEntity<ByteArray> {
+   383	+        val bytes = files.readAsset(assetId) ?: throw ApiException.notFound("이미지를 찾을 수 없어요.")
+   384	+        return ResponseEntity.ok().contentType(MediaType.IMAGE_PNG).body(bytes)
+   385	+    }
+   386	+}
+   387	diff --git a/server/src/main/kotlin/com/photowidget/server/web/GlobalExceptionHandler.kt b/server/src/main/kotlin/com/photowidget/server/web/GlobalExceptionHandler.kt
+   388	new file mode 100644
+   389	index 0000000..bdc2cdf
+   390	--- /dev/null
+   391	+++ b/server/src/main/kotlin/com/photowidget/server/web/GlobalExceptionHandler.kt
+   392	@@ -0,0 +1,48 @@
+   393	+package com.photowidget.server.web
+   394	+
+   395	+import org.slf4j.LoggerFactory
+   396	+import org.springframework.http.HttpStatus
+   397	+import org.springframework.http.ResponseEntity
+   398	+import org.springframework.web.ErrorResponse
+   399	+import org.springframework.web.bind.annotation.ExceptionHandler
+   400	+import org.springframework.web.bind.annotation.RestControllerAdvice
+   401	+import org.springframework.web.multipart.MaxUploadSizeExceededException
+   402	+
+   403	+/** 모든 4xx·5xx 를 계약 1.1 모양으로 바꾸는 유일한 곳. 로그에는 예외 클래스 이름만 남긴다(경로가 섞일 수 있다). */
+   404	+@RestControllerAdvice
+   405	+class GlobalExceptionHandler {
+   406	+    private val log = LoggerFactory.getLogger(javaClass)
+   407	+
+   408	+    @ExceptionHandler(ApiException::class)
+   409	+    fun api(e: ApiException) = respond(e.status, e.code, e.message, e.detail)
+   410	+
+   411	+    @ExceptionHandler(MaxUploadSizeExceededException::class)
+   412	+    fun tooLarge(e: MaxUploadSizeExceededException) = api(ApiException.fileTooLarge())
+   413	+
+   414	+    private fun framework(e: ErrorResponse): ResponseEntity<ErrorBody> {
+   415	+        val status = HttpStatus.valueOf(e.statusCode.value())
+   416	+        return when (status) {
+   417	+            HttpStatus.NOT_FOUND -> respond(status, "NOT_FOUND", "찾을 수 없어요.")
+   418	+            HttpStatus.METHOD_NOT_ALLOWED -> respond(status, "METHOD_NOT_ALLOWED", "지원하지 않는 요청이에요.")
+   419	+            HttpStatus.UNSUPPORTED_MEDIA_TYPE ->
+   420	+                respond(status, "UNSUPPORTED_MEDIA_TYPE", "지원하지 않는 형식이에요.")
+   421	+            else -> if (status.is4xxClientError) {
+   422	+                respond(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "요청을 확인해 주세요.")
+   423	+            } else {
+   424	+                unexpected(e.javaClass.name)
+   425	+            }
+   426	+        }
+   427	+    }
+   428	+
+   429	+    @ExceptionHandler(Exception::class)
+   430	+    fun internal(e: Exception): ResponseEntity<ErrorBody> =
+   431	+        if (e is ErrorResponse) framework(e) else unexpected(e.javaClass.name)
+   432	+
+   433	+    private fun unexpected(type: String): ResponseEntity<ErrorBody> {
+   434	+        log.error("처리하지 못한 오류: {}", type)
+   435	+        return respond(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "서버에 문제가 생겼어요.")
+   436	+    }
+   437	+
+   438	+    private fun respond(status: HttpStatus, code: String, message: String, detail: Map<String, Any>? = null) =
+   439	+        ResponseEntity.status(status).body(ErrorBody(ErrorPayload(code, message, detail)))
+   440	+}
+   441	diff --git a/server/src/main/kotlin/com/photowidget/server/web/SessionController.kt b/server/src/main/kotlin/com/photowidget/server/web/SessionController.kt
+   442	new file mode 100644
+   443	index 0000000..3588b46
+   444	--- /dev/null
+   445	+++ b/server/src/main/kotlin/com/photowidget/server/web/SessionController.kt
+   446	@@ -0,0 +1,59 @@
+   447	+package com.photowidget.server.web
+   448	+
+   449	+import com.photowidget.server.session.Quota
+   450	+import com.photowidget.server.session.STYLES
+   451	+import com.photowidget.server.session.SessionService
+   452	+import com.photowidget.server.session.SessionView
+   453	+import com.photowidget.server.session.Survey
+   454	+import com.photowidget.server.session.WIDGETS
+   455	+import org.springframework.http.HttpStatus
+   456	+import org.springframework.http.MediaType
+   457	+import org.springframework.web.bind.annotation.GetMapping
+   458	+import org.springframework.web.bind.annotation.PathVariable
+   459	+import org.springframework.web.bind.annotation.PostMapping
+   460	+import org.springframework.web.bind.annotation.PutMapping
+   461	+import org.springframework.web.bind.annotation.RequestBody
+   462	+import org.springframework.web.bind.annotation.RequestParam
+   463	+import org.springframework.web.bind.annotation.ResponseStatus
+   464	+import org.springframework.web.bind.annotation.RestController
+   465	+import org.springframework.web.multipart.MultipartFile
+   466	+
+   467	+data class CreatedSession(val sessionId: String, val createdAt: String, val quota: Quota)
+   468	+data class PhotoCreated(val photoId: String, val analysis: Any? = null)
+   469	+data class SurveyRequest(val widgets: List<String>?, val style: String?, val mood: String?, val comment: String?)
+   470	+
+   471	+@RestController
+   472	+class SessionController(private val service: SessionService) {
+   473	+    @PostMapping("/api/sessions")
+   474	+    @ResponseStatus(HttpStatus.CREATED)
+   475	+    fun create(): CreatedSession = service.create().let { CreatedSession(it.id, it.createdAt, Quota.fresh()) }
+   476	+
+   477	+    @PostMapping("/api/sessions/{sessionId}/photos", consumes = [MediaType.MULTIPART_FORM_DATA_VALUE])
+   478	+    @ResponseStatus(HttpStatus.CREATED)
+   479	+    fun upload(
+   480	+        @PathVariable sessionId: String,
+   481	+        @RequestParam(required = false) file: MultipartFile?,
+   482	+        @RequestParam(required = false) consent: String?,
+   483	+    ): PhotoCreated = PhotoCreated(service.addPhoto(sessionId, consent, file?.bytes))
+   484	+
+   485	+    @PutMapping("/api/sessions/{sessionId}/survey")
+   486	+    fun saveSurvey(@PathVariable sessionId: String, @RequestBody body: SurveyRequest): Survey =
+   487	+        service.saveSurvey(sessionId, validate(body))
+   488	+
+   489	+    @GetMapping("/api/sessions/{sessionId}")
+   490	+    fun get(@PathVariable sessionId: String): SessionView = service.view(sessionId)
+   491	+
+   492	+    private fun validate(b: SurveyRequest): Survey {
+   493	+        val widgets = b.widgets
+   494	+        if (widgets.isNullOrEmpty() || !WIDGETS.containsAll(widgets)) {
+   495	+            throw ApiException.invalid("위젯 종류를 확인해 주세요.", "widgets")
+   496	+        }
+   497	+        val style = b.style
+   498	+        if (style == null || style !in STYLES) throw ApiException.invalid("스타일 값을 확인해 주세요.", "style")
+   499	+        val mood = b.mood
+   500	+        if (mood.isNullOrBlank() || mood.length > 40) throw ApiException.invalid("분위기는 40자 이하로 적어 주세요.", "mood")
+   501	+        val comment = b.comment ?: ""
+   502	+        if (comment.length > 300) throw ApiException.invalid("코멘트는 300자 이하로 적어 주세요.", "comment")
+   503	+        return Survey(widgets, style, mood, comment)
+   504	+    }
+   505	+}
+   506	diff --git a/server/src/main/resources/application.properties b/server/src/main/resources/application.properties
+   507	new file mode 100644
+   508	index 0000000..55435da
+   509	--- /dev/null
+   510	+++ b/server/src/main/resources/application.properties
+   511	@@ -0,0 +1,17 @@
+   512	+spring.application.name=server
+   513	+server.port=8080
+   514	+
+   515	+# 실행 중 생기는 모든 파일(DB, 사진, 자산)의 뿌리. 이 값 하나로 옮긴다.
+   516	+app.data-dir=./data
+   517	+
+   518	+spring.datasource.url=jdbc:h2:file:${app.data-dir}/db/app
+   519	+spring.sql.init.mode=always
+   520	+
+   521	+spring.servlet.multipart.max-file-size=10MB
+   522	+spring.servlet.multipart.max-request-size=11MB
+   523	+
+   524	+# HikariPool 이 연결 때 DB 파일 경로(JDBC URL)를 INFO 로 찍는다. 경로를 로그에 남기지 않는다.
+   525	+logging.level.com.zaxxer.hikari.pool.HikariPool=WARN
+   526	+
+   527	+# 시작 로그가 작업 폴더 경로를 찍는다. 경로를 로그에 남기지 않는다.
+   528	+spring.main.log-startup-info=false
+   529	diff --git a/server/src/main/resources/schema.sql b/server/src/main/resources/schema.sql
+   530	new file mode 100644
+   531	index 0000000..b20d105
+   532	--- /dev/null
+   533	+++ b/server/src/main/resources/schema.sql
+   534	@@ -0,0 +1,16 @@
+   535	+CREATE TABLE IF NOT EXISTS sessions (
+   536	+    id VARCHAR(64) PRIMARY KEY,
+   537	+    created_at VARCHAR(32) NOT NULL
+   538	+);
+   539	+CREATE TABLE IF NOT EXISTS photos (
+   540	+    id VARCHAR(64) PRIMARY KEY,
+   541	+    session_id VARCHAR(64) NOT NULL REFERENCES sessions(id),
+   542	+    created_at VARCHAR(32) NOT NULL
+   543	+);
+   544	+CREATE TABLE IF NOT EXISTS surveys (
+   545	+    session_id VARCHAR(64) PRIMARY KEY REFERENCES sessions(id),
+   546	+    widgets VARCHAR(64) NOT NULL,
+   547	+    style VARCHAR(32) NOT NULL,
+   548	+    mood VARCHAR(40) NOT NULL,
+   549	+    comment VARCHAR(300) NOT NULL
+   550	+);
+   551	diff --git a/server/src/test/kotlin/com/photowidget/server/ApiTest.kt b/server/src/test/kotlin/com/photowidget/server/ApiTest.kt
+   552	new file mode 100644
+   553	index 0000000..71b5b39
+   554	--- /dev/null
+   555	+++ b/server/src/test/kotlin/com/photowidget/server/ApiTest.kt
+   556	@@ -0,0 +1,175 @@
+   557	+package com.photowidget.server
+   558	+
+   559	+import com.photowidget.server.storage.FileStore
+   560	+import org.junit.jupiter.api.Assertions.assertFalse
+   561	+import org.junit.jupiter.api.Test
+   562	+import org.junit.jupiter.api.extension.ExtendWith
+   563	+import org.springframework.beans.factory.annotation.Autowired
+   564	+import org.springframework.boot.test.context.SpringBootTest
+   565	+import org.springframework.boot.test.system.CapturedOutput
+   566	+import org.springframework.boot.test.system.OutputCaptureExtension
+   567	+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
+   568	+import org.springframework.http.MediaType
+   569	+import org.springframework.mock.web.MockMultipartFile
+   570	+import org.springframework.test.context.DynamicPropertyRegistry
+   571	+import org.springframework.test.context.DynamicPropertySource
+   572	+import org.springframework.test.web.servlet.MockMvc
+   573	+import org.springframework.test.web.servlet.ResultActions
+   574	+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+   575	+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart
+   576	+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+   577	+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
+   578	+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.content
+   579	+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
+   580	+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+   581	+import java.nio.file.Files
+   582	+import java.nio.file.Path
+   583	+
+   584	+@SpringBootTest
+   585	+@AutoConfigureMockMvc
+   586	+@ExtendWith(OutputCaptureExtension::class)
+   587	+class ApiTest(@Autowired val mvc: MockMvc, @Autowired val files: FileStore) {
+   588	+    companion object {
+   589	+        // 실제 server/data 가 아니라 임시 폴더를 쓴다.
+   590	+        val tmp: Path = Files.createTempDirectory("pw-test")
+   591	+
+   592	+        @JvmStatic
+   593	+        @DynamicPropertySource
+   594	+        fun props(r: DynamicPropertyRegistry) {
+   595	+            r.add("app.data-dir") { tmp.toString() }
+   596	+        }
+   597	+
+   598	+        val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2, 3)
+   599	+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0)
+   600	+        val heic = byteArrayOf(0, 0, 0, 0x18, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(),
+   601	+            'h'.code.toByte(), 'e'.code.toByte(), 'i'.code.toByte(), 'c'.code.toByte())
+   602	+        const val SURVEY = """{"widgets":["todo","dday"],"style":"cute_3d","mood":"bright","comment":"하트"}"""
+   603	+    }
+   604	+
+   605	+    private fun newSession(): String {
+   606	+        val body = mvc.perform(post("/api/sessions")).andExpect(status().isCreated).andReturn().response.contentAsString
+   607	+        return Regex("\"sessionId\":\"([^\"]+)\"").find(body)!!.groupValues[1]
+   608	+    }
+   609	+
+   610	+    private fun upload(sid: String, name: String, bytes: ByteArray, consent: String? = "true"): ResultActions {
+   611	+        val req = multipart("/api/sessions/$sid/photos").file(MockMultipartFile("file", name, "image/jpeg", bytes))
+   612	+        if (consent != null) req.param("consent", consent)
+   613	+        return mvc.perform(req)
+   614	+    }
+   615	+
+   616	+    private fun putSurvey(sid: String, json: String) =
+   617	+        mvc.perform(put("/api/sessions/$sid/survey").contentType(MediaType.APPLICATION_JSON).content(json))
+   618	+
+   619	+    @Test
+   620	+    fun `세션 생성은 201 과 0 사용 quota`() {
+   621	+        mvc.perform(post("/api/sessions")).andExpect(status().isCreated)
+   622	+            .andExpect(jsonPath("$.sessionId").isString)
+   623	+            .andExpect(jsonPath("$.createdAt").value(org.hamcrest.Matchers.matchesPattern("\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ")))
+   624	+            .andExpect(jsonPath("$.quota.roundsUsed").value(0)).andExpect(jsonPath("$.quota.roundsMax").value(2))
+   625	+            .andExpect(jsonPath("$.quota.roundsLeft").value(2)).andExpect(jsonPath("$.quota.editsUsed").value(0))
+   626	+            .andExpect(jsonPath("$.quota.editsMax").value(5)).andExpect(jsonPath("$.quota.editsLeft").value(5))
+   627	+    }
+   628	+
+   629	+    @Test
+   630	+    fun `JPG PNG HEIC 업로드는 201 이고 analysis 는 null`() {
+   631	+        val sid = newSession()
+   632	+        for ((name, b) in listOf("a.jpg" to jpeg, "b.png" to png, "c.heic" to heic)) {
+   633	+            upload(sid, name, b).andExpect(status().isCreated)
+   634	+                .andExpect(jsonPath("$.photoId").isString).andExpect(jsonPath("$.analysis").value(null as Any?))
+   635	+        }
+   636	+    }
+   637	+
+   638	+    @Test
+   639	+    fun `consent 없음 또는 false 는 400`() {
+   640	+        val sid = newSession()
+   641	+        upload(sid, "a.jpg", jpeg, null).andExpect(status().isBadRequest)
+   642	+            .andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"))
+   643	+            .andExpect(jsonPath("$.error.detail.field").value("consent"))
+   644	+        upload(sid, "a.jpg", jpeg, "false").andExpect(status().isBadRequest)
+   645	+    }
+   646	+
+   647	+    @Test
+   648	+    fun `11MB 는 413`() {
+   649	+        val sid = newSession()
+   650	+        val big = ByteArray(11 * 1024 * 1024).also { jpeg.copyInto(it) }
+   651	+        upload(sid, "big.jpg", big).andExpect(status().isContentTooLarge)
+   652	+            .andExpect(jsonPath("$.error.code").value("FILE_TOO_LARGE"))
+   653	+            .andExpect(jsonPath("$.error.detail.maxBytes").value(10485760))
+   654	+    }
+   655	+
+   656	+    @Test
+   657	+    fun `텍스트 파일을 jpg 이름으로 올리면 415`() {
+   658	+        val sid = newSession()
+   659	+        upload(sid, "fake.jpg", "hello text".toByteArray()).andExpect(status().isUnsupportedMediaType)
+   660	+            .andExpect(jsonPath("$.error.code").value("UNSUPPORTED_MEDIA_TYPE"))
+   661	+    }
+   662	+
+   663	+    @Test
+   664	+    fun `없는 세션은 404`() {
+   665	+        upload("ses_none", "a.jpg", jpeg).andExpect(status().isNotFound).andExpect(jsonPath("$.error.code").value("NOT_FOUND"))
+   666	+        mvc.perform(get("/api/sessions/ses_none")).andExpect(status().isNotFound)
+   667	+            .andExpect(jsonPath("$.error.message").value("세션을 찾을 수 없어요."))
+   668	+        putSurvey("ses_none", SURVEY).andExpect(status().isNotFound)
+   669	+    }
+   670	+
+   671	+    @Test
+   672	+    fun `설문 저장과 덮어쓰기는 200`() {
+   673	+        val sid = newSession()
+   674	+        putSurvey(sid, SURVEY).andExpect(status().isOk).andExpect(jsonPath("$.style").value("cute_3d"))
+   675	+            .andExpect(jsonPath("$.widgets[1]").value("dday"))
+   676	+        putSurvey(sid, """{"widgets":["calendar"],"style":"pixel","mood":"calm"}""").andExpect(status().isOk)
+   677	+            .andExpect(jsonPath("$.comment").value(""))
+   678	+        mvc.perform(get("/api/sessions/$sid")).andExpect(jsonPath("$.survey.style").value("pixel"))
+   679	+            .andExpect(jsonPath("$.survey.widgets.length()").value(1))
+   680	+    }
+   681	+
+   682	+    @Test
+   683	+    fun `잘못된 설문은 400 과 detail field`() {
+   684	+        val sid = newSession()
+   685	+        putSurvey(sid, SURVEY.replace("cute_3d", "oil")).andExpect(status().isBadRequest)
+   686	+            .andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"))
+   687	+            .andExpect(jsonPath("$.error.detail.field").value("style"))
+   688	+        putSurvey(sid, SURVEY.replace("\"todo\",\"dday\"", "")).andExpect(status().isBadRequest)
+   689	+        putSurvey(sid, SURVEY.replace("\"todo\"", "\"x\"")).andExpect(jsonPath("$.error.detail.field").value("widgets"))
+   690	+        putSurvey(sid, SURVEY.replace("bright", "a".repeat(41))).andExpect(jsonPath("$.error.detail.field").value("mood"))
+   691	+        putSurvey(sid, SURVEY.replace("하트", "a".repeat(301))).andExpect(jsonPath("$.error.detail.field").value("comment"))
+   692	+    }
+   693	+
+   694	+    @Test
+   695	+    fun `세션 조회는 계약 2_11 모양`() {
+   696	+        val sid = newSession()
+   697	+        mvc.perform(get("/api/sessions/$sid")).andExpect(status().isOk)
+   698	+            .andExpect(jsonPath("$.sessionId").value(sid)).andExpect(jsonPath("$.photos.length()").value(0))
+   699	+            .andExpect(jsonPath("$.survey").value(null as Any?)).andExpect(jsonPath("$.rounds.length()").value(0))
+   700	+            .andExpect(jsonPath("$.activeJob").value(null as Any?)).andExpect(jsonPath("$.characterId").value(null as Any?))
+   701	+            .andExpect(jsonPath("$.quota.editsLeft").value(5))
+   702	+        upload(sid, "a.jpg", jpeg)
+   703	+        putSurvey(sid, SURVEY)
+   704	+        mvc.perform(get("/api/sessions/$sid")).andExpect(jsonPath("$.photos[0].photoId").isString)
+   705	+            .andExpect(jsonPath("$.survey.mood").value("bright"))
+   706	+    }
+   707	+
+   708	+    @Test
+   709	+    fun `자산 PNG 는 200 image png 이고 없으면 JSON 404`() {
+   710	+        files.putAsset("ast_t1", png)
+   711	+        mvc.perform(get("/api/assets/ast_t1.png")).andExpect(status().isOk)
+   712	+            .andExpect(content().contentType("image/png")).andExpect(content().bytes(png))
+   713	+        mvc.perform(get("/api/assets/ast_missing.png")).andExpect(status().isNotFound)
+   714	+            .andExpect(jsonPath("$.error.code").value("NOT_FOUND"))
+   715	+        mvc.perform(get("/api/assets/..%2F..%2Fapp.png")).andExpect(status().isNotFound)
+   716	+    }
+   717	+
+   718	+    @Test
+   719	+    fun `오류 응답과 로그에 서버 경로가 없다`(out: CapturedOutput) {
+   720	+        val sid = newSession()
+   721	+        val bodies = listOf(
+   722	+            upload(sid, "secret-name.jpg", "text".toByteArray()), upload("ses_none", "a.jpg", jpeg),
+   723	+            mvc.perform(get("/api/assets/ast_nope.png")), putSurvey(sid, "{"),
+   724	+        ).map { it.andReturn().response.contentAsString }
+   725	+        for (s in bodies + out.all) {
+   726	+            assertFalse(s.contains(tmp.toString()), "경로 노출")
+   727	+            assertFalse(s.contains("server/data"), "경로 노출")
+   728	+        }
+   729	+        assertFalse(bodies.any { it.contains("secret-name") }, "원래 파일 이름 노출")
+   730	+    }
+   731	+}

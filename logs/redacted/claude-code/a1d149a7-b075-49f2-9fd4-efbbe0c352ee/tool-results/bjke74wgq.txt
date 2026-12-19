@@ -1,0 +1,944 @@
+import SwiftUI
+
+/// 템플릿 뷰에 넘기는 입력. 위젯과 렌더 테스트가 같은 뷰를 쓴다.
+struct TemplateInput {
+    var data: WidgetData?
+    var png: Data?
+    var now: Date = .now
+    var events: [CalendarEvent] = MockCalendarProvider().events(on: .now)
+}
+
+struct TemplateColors {
+    let bg: Color, text: Color, sub: Color, accent: Color
+    init(_ p: WidgetData.Palette) {
+        let t = ColorContrast.readableText(text: p.text, background: p.background)
+        bg = Color(hex: p.background); text = Color(hex: t)
+        sub = Color(hex: t).opacity(0.7)
+        accent = Color(hex: ColorContrast.readableText(text: p.accent, background: p.background, minRatio: 3))
+    }
+}
+
+/// 캐릭터 슬롯: 슬롯 경계 안에 aspect fit, 그 위에 scale·offset(슬롯 크기 대비 비율).
+struct CharacterSlot: View {
+    let png: Data?
+    let layout: WidgetData.CharacterLayout
+    var alignment: Alignment = .center
+    var body: some View {
+        GeometryReader { geo in
+            if let png, let img = UIImage(data: png) {
+                Image(uiImage: img).resizable().scaledToFit()
+                    .scaleEffect(layout.scale)
+                    .offset(x: layout.offsetX * geo.size.width, y: layout.offsetY * geo.size.height)
+                    .frame(width: geo.size.width, height: geo.size.height, alignment: alignment)
+            }
+        }
+        .clipped()
+    }
+}
+
+struct PlaceholderView: View {
+    var body: some View {
+        VStack(spacing: 6) {
+            Image(systemName: "sparkles").font(.title2)
+            Text("앱에서 캐릭터를 만들어 주세요").font(.footnote).multilineTextAlignment(.center)
+        }
+        .foregroundStyle(.secondary)
+        .padding()
+    }
+}
+
+/// 배경은 위젯에서는 containerBackground 가 맡고, 렌더 테스트에서는 이 뷰가 깐다.
+struct TemplateRoot: View {
+    let input: TemplateInput
+    let kind: Kind
+    enum Kind { case todo, dday, calendar }
+    var body: some View {
+        if let d = input.data, input.png != nil {
+            let c = TemplateColors(d.palette)
+            Group {
+                switch kind {
+                case .todo: TodoTemplate(input: input, data: d, c: c)
+                case .dday: DDayTemplate(input: input, data: d, c: c)
+                case .calendar: CalendarTemplate(input: input, data: d, c: c)
+                }
+            }
+        } else {
+            PlaceholderView()
+        }
+    }
+}
+
+struct TodoTemplate: View {
+    let input: TemplateInput, data: WidgetData, c: TemplateColors
+    var body: some View {
+        let shown = Array(data.todos.prefix(4))
+        ThirdsRow(characterFirst: true) {
+            CharacterSlot(png: input.png, layout: data.characterLayout, alignment: .bottom)
+        } info: {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("남은 할 일 \(WidgetLogic.remainingCount(data.todos))개")
+                    .font(.caption.bold()).foregroundStyle(c.accent)
+                if shown.isEmpty {
+                    Text("할 일이 없어요").font(.subheadline).foregroundStyle(c.sub)
+                }
+                ForEach(shown) { t in
+                    HStack(spacing: 6) {
+                        Image(systemName: t.done ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(t.done ? c.accent : c.sub)
+                        Text(t.title).lineLimit(1).strikethrough(t.done)
+                            .foregroundStyle(t.done ? c.sub : c.text)
+                    }
+                    .font(.subheadline)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+    }
+}
+
+struct DDayTemplate: View {
+    let input: TemplateInput, data: WidgetData, c: TemplateColors
+    var body: some View {
+        let days = WidgetLogic.daysUntil(data.dday.date, now: input.now)
+        VStack(spacing: 2) {
+            CharacterSlot(png: input.png, layout: data.characterLayout)
+                .frame(maxHeight: .infinity)
+            Text(data.dday.title).font(.footnote).lineLimit(1).foregroundStyle(c.text)
+            Text(days.map(WidgetLogic.ddayLabel) ?? "--")
+                .font(.title2.bold()).foregroundStyle(c.accent)
+                .minimumScaleFactor(0.7).lineLimit(1)
+        }
+    }
+}
+
+struct CalendarTemplate: View {
+    let input: TemplateInput, data: WidgetData, c: TemplateColors
+    private var weekday: String {
+        let f = DateFormatter(); f.locale = Locale(identifier: "ko_KR"); f.dateFormat = "EEEE"
+        return f.string(from: input.now)
+    }
+    var body: some View {
+        let day = Calendar.current.component(.day, from: input.now)
+        ThirdsRow(characterFirst: false) {
+            CharacterSlot(png: input.png, layout: data.characterLayout, alignment: .bottom)
+        } info: {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("\(day)").font(.system(size: 34, weight: .bold)).foregroundStyle(c.accent)
+                    Text(weekday).font(.subheadline.bold()).foregroundStyle(c.text)
+                }
+                ForEach(input.events.prefix(3)) { e in
+                    HStack(spacing: 6) {
+                        Text(e.time).font(.caption.monospacedDigit()).foregroundStyle(c.sub)
+                        Text(e.title).font(.caption).lineLimit(1).foregroundStyle(c.text)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+        }
+    }
+}
+
+/// 캐릭터 1/3 + 정보 2/3 가로 배치.
+struct ThirdsRow<Slot: View, Info: View>: View {
+    let characterFirst: Bool
+    @ViewBuilder let slot: Slot
+    @ViewBuilder let info: Info
+    init(characterFirst: Bool, @ViewBuilder slot: () -> Slot, @ViewBuilder info: () -> Info) {
+        self.characterFirst = characterFirst; self.slot = slot(); self.info = info()
+    }
+    var body: some View {
+        GeometryReader { geo in
+            let gap: CGFloat = 8
+            let w = geo.size.width - gap
+            HStack(spacing: gap) {
+                if characterFirst { slot.frame(width: w / 3) }
+                info.frame(width: w * 2 / 3, alignment: .leading)
+                if !characterFirst { slot.frame(width: w / 3) }
+            }
+            .frame(height: geo.size.height)
+        }
+    }
+}
+import Foundation
+
+/// 위젯 템플릿이 쓰는 순수 함수들(테스트 대상).
+enum WidgetLogic {
+    /// "yyyy-MM-dd" → 오늘(now)로부터 남은 일수. 지난 날짜는 음수. 형식이 틀리면 nil.
+    static func daysUntil(_ dateString: String, now: Date, calendar: Calendar = .current) -> Int? {
+        let parts = dateString.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        var comps = DateComponents()
+        comps.year = parts[0]; comps.month = parts[1]; comps.day = parts[2]
+        guard let target = calendar.date(from: comps) else { return nil }
+        return calendar.dateComponents([.day],
+                                       from: calendar.startOfDay(for: now),
+                                       to: calendar.startOfDay(for: target)).day
+    }
+
+    /// 3 → "D-3", 0 → "D-DAY", -3 → "D+3"
+    static func ddayLabel(days: Int) -> String {
+        days > 0 ? "D-\(days)" : (days == 0 ? "D-DAY" : "D+\(-days)")
+    }
+
+    static func remainingCount(_ todos: [WidgetData.Todo]) -> Int { todos.filter { !$0.done }.count }
+
+    /// 다음 자정(디데이·캘린더 갱신 시점).
+    static func nextMidnight(after now: Date, calendar: Calendar = .current) -> Date {
+        calendar.nextDate(after: now, matching: DateComponents(hour: 0, minute: 0, second: 0),
+                          matchingPolicy: .nextTime) ?? now.addingTimeInterval(3600)
+    }
+}
+
+struct CalendarEvent: Equatable, Identifiable {
+    var id: String { time + title }
+    let time: String   // "14:00"
+    let title: String
+}
+
+/// 일정 공급자. 이 과제에서는 Mock 만 쓴다(실제 캘린더 연동 금지).
+protocol CalendarProvider {
+    func events(on date: Date) -> [CalendarEvent]
+}
+
+struct MockCalendarProvider: CalendarProvider {
+    func events(on date: Date) -> [CalendarEvent] {
+        [CalendarEvent(time: "10:00", title: "팀 회의"),
+         CalendarEvent(time: "14:00", title: "디자인 리뷰"),
+         CalendarEvent(time: "19:30", title: "저녁 운동")]
+    }
+}
+import Foundation
+
+// 계약 문서(docs/api-contract.md)의 모양 그대로. 필드 이름은 camelCase.
+
+struct Quota: Codable, Equatable {
+    var roundsUsed: Int, roundsMax: Int, roundsLeft: Int
+    var editsUsed: Int, editsMax: Int, editsLeft: Int
+}
+
+enum JobStatus: String, Codable {
+    case pending = "PENDING", running = "RUNNING", succeeded = "SUCCEEDED"
+    case failed = "FAILED", rejected = "REJECTED", cancelled = "CANCELLED", unknown
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = JobStatus(rawValue: raw) ?? .unknown
+    }
+    var isActive: Bool { self == .pending || self == .running }
+}
+
+enum CandidateStatus: String, Codable {
+    case running = "RUNNING", succeeded = "SUCCEEDED", failed = "FAILED", rejected = "REJECTED", unknown
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = CandidateStatus(rawValue: raw) ?? .unknown
+    }
+}
+
+struct SessionCreated: Codable, Equatable {
+    var sessionId: String
+    var createdAt: String
+    var quota: Quota
+}
+
+struct PhotoUploaded: Codable, Equatable {
+    var photoId: String
+}
+
+enum WidgetKind: String, Codable, CaseIterable { case todo, dday, calendar }
+enum CharacterStyle: String, Codable, CaseIterable { case cute_3d, watercolor, flat_minimal, pixel, custom }
+
+struct Survey: Codable, Equatable {
+    var widgets: [WidgetKind]
+    var style: CharacterStyle
+    var styleText: String?   // style == .custom 일 때만 보낸다(1~30자)
+    var mood: String
+    var moodText: String?    // mood == "custom" 일 때만 보낸다(1~30자)
+    var comment: String
+
+    static let customMax = 30
+    static let customMood = "custom"
+
+    /// [기타] 가 선택됐는데 글이 비어 있으면 false.
+    var customTextsReady: Bool {
+        (style != .custom || !Self.clean(styleText).isEmpty) && (mood != Self.customMood || !Self.clean(moodText).isEmpty)
+    }
+
+    /// 전송용: [기타] 가 아니면 글을 빼고, 맞으면 앞뒤 공백을 지운다.
+    var forUpload: Survey {
+        var s = self
+        s.styleText = style == .custom ? Self.clean(styleText) : nil
+        s.moodText = mood == Self.customMood ? Self.clean(moodText) : nil
+        return s
+    }
+
+    static func clean(_ t: String?) -> String {
+        (t ?? "").replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+struct RoundStarted: Codable, Equatable {
+    var roundId: String
+    var status: JobStatus
+    var quota: Quota
+}
+
+struct Candidate: Codable, Equatable, Identifiable {
+    var candidateId: String
+    var status: CandidateStatus
+    var assetUrl: String?
+    var id: String { candidateId }
+}
+
+struct JobError: Codable, Equatable {
+    var code: String
+    var message: String
+}
+
+struct Round: Codable, Equatable {
+    var roundId: String
+    var sessionId: String
+    var photoId: String
+    var status: JobStatus
+    var candidates: [Candidate]
+    var error: JobError?
+    var quota: Quota
+}
+
+struct CharacterVersion: Codable, Equatable {
+    var version: Int
+    var assetUrl: String
+    var baseVersion: Int?
+    var instruction: String?
+    var createdAt: String
+}
+
+struct Palette: Codable, Equatable {
+    var primary: String, accent: String, background: String, text: String
+}
+
+struct CharacterInfo: Codable, Equatable {
+    var characterId: String
+    var sessionId: String
+    var adoptedVersion: Int
+    var versions: [CharacterVersion]
+    var palette: Palette
+    var adoptedAssetUrl: String? { versions.first { $0.version == adoptedVersion }?.assetUrl }
+}
+
+struct PhotoRef: Codable, Equatable { var photoId: String }
+struct RoundRef: Codable, Equatable { var roundId: String; var status: JobStatus }
+struct ActiveJob: Codable, Equatable { var kind: String; var id: String }
+
+struct SessionInfo: Codable, Equatable {
+    var sessionId: String
+    var createdAt: String
+    var photos: [PhotoRef]
+    var survey: Survey?
+    var rounds: [RoundRef]
+    var activeJob: ActiveJob?
+    var characterId: String?
+    var quota: Quota
+}
+
+// MARK: - 오류 (계약 1.1)
+
+/// 오류 `detail` 은 모양이 제각각이라 최소한만 해석한다.
+enum JSONValue: Codable, Equatable {
+    case string(String), number(Double), bool(Bool), null
+    case array([JSONValue]), object([String: JSONValue])
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let v = try? c.decode(Bool.self) { self = .bool(v) }
+        else if let v = try? c.decode(Double.self) { self = .number(v) }
+        else if let v = try? c.decode(String.self) { self = .string(v) }
+        else if let v = try? c.decode([JSONValue].self) { self = .array(v) }
+        else { self = .object(try c.decode([String: JSONValue].self)) }
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .string(let v): try c.encode(v)
+        case .number(let v): try c.encode(v)
+        case .bool(let v): try c.encode(v)
+        case .null: try c.encodeNil()
+        case .array(let v): try c.encode(v)
+        case .object(let v): try c.encode(v)
+        }
+    }
+}
+
+struct ApiError: Error, Equatable, LocalizedError {
+    var status: Int
+    var code: String
+    var message: String
+    var detail: [String: JSONValue]?
+
+    var errorDescription: String? { message }
+
+    func detailString(_ key: String) -> String? {
+        if case .string(let s)? = detail?[key] { return s }
+        return nil
+    }
+
+    static let notFound = "NOT_FOUND", quotaExceeded = "QUOTA_EXCEEDED"
+    static let jobInProgress = "JOB_IN_PROGRESS", invalidState = "INVALID_STATE"
+    static let network = "NETWORK"
+
+    static func transport(_ message: String = "서버에 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요.") -> ApiError {
+        ApiError(status: 0, code: network, message: message, detail: nil)
+    }
+
+    /// 오류 본문(`{"error": {...}}`)을 Swift 오류로. 본문이 계약 모양이 아니면 상태 코드만으로 만든다.
+    static func from(status: Int, body: Data) -> ApiError {
+        struct Body: Decodable {
+            struct Inner: Decodable { var code: String; var message: String; var detail: [String: JSONValue]? }
+            var error: Inner
+        }
+        if let b = try? JSONDecoder().decode(Body.self, from: body) {
+            return ApiError(status: status, code: b.error.code, message: b.error.message, detail: b.error.detail)
+        }
+        return ApiError(status: status, code: "INTERNAL_ERROR", message: "문제가 생겼어요. 잠시 뒤 다시 시도해 주세요.", detail: nil)
+    }
+}
+import Foundation
+import UIKit
+
+/// 서버 없이 계약대로 동작하는 메모리 구현. 라운드의 후보 3장은 각각 다른 시각에 끝난다.
+actor FakeApi: CharacterApi {
+    private struct FakeSession {
+        var createdAt: String
+        var photos: [String] = []
+        var survey: Survey?
+        var rounds: [String] = []
+        var characterId: String?
+    }
+    private struct FakeRound {
+        var sessionId: String, photoId: String
+        var start: Date
+        var failAll: Bool
+        var assetIds: [String]
+    }
+
+    private let delays: [TimeInterval]
+    private let now: @Sendable () -> Date
+    private var failAll = false
+    private var counter = 0
+    private var sessions: [String: FakeSession] = [:]
+    private var rounds: [String: FakeRound] = [:]
+    private var characters: [String: CharacterInfo] = [:]
+    private var idempotent: [String: RoundStarted] = [:]
+    private let roundsMax = 2, editsMax = 5
+
+    /// - delays: 후보 3장이 각각 끝나는 데 걸리는 초.
+    init(delays: [TimeInterval] = [2, 3.5, 5], now: @escaping @Sendable () -> Date = { Date() }) {
+        self.delays = delays
+        self.now = now
+    }
+
+    /// 실패 흉내 스위치: 켜면 이후 시작하는 라운드는 전부 실패(차감 없음).
+    func setFailAll(_ on: Bool) { failAll = on }
+
+    // MARK: CharacterApi
+
+    func createSession() async throws -> SessionCreated {
+        let id = nextId("ses")
+        let created = iso(now())
+        sessions[id] = FakeSession(createdAt: created)
+        return SessionCreated(sessionId: id, createdAt: created, quota: quota(id))
+    }
+
+    func uploadPhoto(sessionId: String, data: Data, filename: String, mimeType: String) async throws -> PhotoUploaded {
+        guard sessions[sessionId] != nil else { throw notFound("세션을 찾을 수 없어요.") }
+        guard data.count <= 10 * 1024 * 1024 else {
+            throw ApiError(status: 413, code: "FILE_TOO_LARGE", message: "사진은 10MB 까지 올릴 수 있어요.", detail: ["maxBytes": .number(10485760)])
+        }
+        let id = nextId("pho")
+        sessions[sessionId]!.photos.append(id)
+        return PhotoUploaded(photoId: id)
+    }
+
+    func saveSurvey(sessionId: String, survey: Survey) async throws -> Survey {
+        guard sessions[sessionId] != nil else { throw notFound("세션을 찾을 수 없어요.") }
+        if survey.widgets.isEmpty { throw invalid("위젯을 하나 이상 골라 주세요.", "widgets") }
+        if survey.mood.trimmingCharacters(in: .whitespaces).isEmpty || survey.mood.count > 40 { throw invalid("분위기 값을 확인해 주세요.", "mood") }
+        if survey.comment.count > 300 { throw invalid("코멘트는 300자까지 쓸 수 있어요.", "comment") }
+        if survey.style == .custom { try checkCustom(survey.styleText, "styleText") }
+        if survey.mood == Survey.customMood { try checkCustom(survey.moodText, "moodText") }
+        // 거부 흉내(화면 확인용): 글에 "거부" 가 있으면 해당 칸을 지목해 422.
+        for (field, text) in [("styleText", survey.style == .custom ? survey.styleText : nil),
+                              ("moodText", survey.mood == Survey.customMood ? survey.moodText : nil),
+                              ("comment", survey.comment)] where text?.contains("거부") == true {
+            throw ApiError(status: 422, code: "SAFETY_REJECTED", message: "이 내용으로는 만들 수 없어요.",
+                           detail: ["reason": .string("franchise_ip"), "field": .string(field)])
+        }
+        var saved = survey
+        if saved.style != .custom { saved.styleText = nil }
+        if saved.mood != Survey.customMood { saved.moodText = nil }
+        sessions[sessionId]!.survey = saved
+        return saved
+    }
+
+    func startRound(sessionId: String, photoId: String, idempotencyKey: String) async throws -> RoundStarted {
+        guard let s = sessions[sessionId] else { throw notFound("세션을 찾을 수 없어요.") }
+        if let prev = idempotent[idempotencyKey] { return prev }
+        guard s.photos.contains(photoId) else { throw notFound("사진을 찾을 수 없어요.") }
+        guard s.survey != nil else {
+            throw ApiError(status: 409, code: ApiError.invalidState, message: "먼저 설문을 저장해 주세요.", detail: nil)
+        }
+        if let active = s.rounds.first(where: { isActive($0) }) {
+            throw ApiError(status: 409, code: ApiError.jobInProgress, message: "이미 캐릭터를 만드는 중이에요.", detail: ["jobId": .string(active)])
+        }
+        guard quota(sessionId).roundsLeft > 0 else {
+            throw ApiError(status: 409, code: ApiError.quotaExceeded, message: "다시 뽑기 횟수를 모두 썼어요.", detail: ["kind": .string("round")])
+        }
+        let id = nextId("rnd")
+        let assets = (0..<3).map { _ in nextId("ast") }
+        rounds[id] = FakeRound(sessionId: sessionId, photoId: photoId, start: now(), failAll: failAll, assetIds: assets)
+        sessions[sessionId]!.rounds.append(id)
+        let result = RoundStarted(roundId: id, status: .pending, quota: quota(sessionId))
+        idempotent[idempotencyKey] = result
+        return result
+    }
+
+    func round(roundId: String) async throws -> Round {
+        guard let r = rounds[roundId] else { throw notFound("라운드를 찾을 수 없어요.") }
+        let e = now().timeIntervalSince(r.start)
+        let q = quota(r.sessionId)
+        let last = delays.max() ?? 0
+        if r.failAll {
+            if e < last { return Round(roundId: roundId, sessionId: r.sessionId, photoId: r.photoId, status: .running, candidates: runningCandidates(r), error: nil, quota: q) }
+            return Round(roundId: roundId, sessionId: r.sessionId, photoId: r.photoId, status: .failed, candidates: [],
+                         error: JobError(code: "UPSTREAM_FAILED", message: "캐릭터를 만들지 못했어요. 횟수는 줄지 않았어요."), quota: q)
+        }
+        let cands = r.assetIds.enumerated().map { i, asset in
+            e >= delays[i] ? Candidate(candidateId: "can_\(asset)", status: .succeeded, assetUrl: "/api/assets/\(asset).png")
+                           : Candidate(candidateId: "can_\(asset)", status: .running, assetUrl: nil)
+        }
+        return Round(roundId: roundId, sessionId: r.sessionId, photoId: r.photoId,
+                     status: e >= last ? .succeeded : .running, candidates: cands, error: nil, quota: q)
+    }
+
+    func select(sessionId: String, candidateId: String) async throws -> CharacterInfo {
+        guard let s = sessions[sessionId] else { throw notFound("세션을 찾을 수 없어요.") }
+        for rid in s.rounds {
+            let round = try await self.round(roundId: rid)
+            if let c = round.candidates.first(where: { $0.candidateId == candidateId }) {
+                guard c.status == .succeeded, let url = c.assetUrl else { break }
+                let id = s.characterId ?? nextId("chr")
+                let info = CharacterInfo(
+                    characterId: id, sessionId: sessionId, adoptedVersion: 1,
+                    versions: [CharacterVersion(version: 1, assetUrl: url, baseVersion: nil, instruction: nil, createdAt: iso(now()))],
+                    palette: Palette(primary: "#E8571E", accent: "#5E8C3A", background: "#FFF4E8", text: "#3A2A20"))
+                characters[id] = info
+                sessions[sessionId]!.characterId = id
+                return info
+            }
+        }
+        throw ApiError(status: 409, code: ApiError.invalidState, message: "아직 고를 수 없는 후보예요.", detail: nil)
+    }
+
+    func character(characterId: String) async throws -> CharacterInfo {
+        guard let c = characters[characterId] else { throw notFound("캐릭터를 찾을 수 없어요.") }
+        return c
+    }
+
+    func session(sessionId: String) async throws -> SessionInfo {
+        guard let s = sessions[sessionId] else { throw notFound("세션을 찾을 수 없어요.") }
+        var refs: [RoundRef] = []
+        for rid in s.rounds { refs.append(RoundRef(roundId: rid, status: try await round(roundId: rid).status)) }
+        let active = s.rounds.first(where: { isActive($0) }).map { ActiveJob(kind: "round", id: $0) }
+        return SessionInfo(sessionId: sessionId, createdAt: s.createdAt, photos: s.photos.map(PhotoRef.init),
+                           survey: s.survey, rounds: refs, activeJob: active, characterId: s.characterId, quota: quota(sessionId))
+    }
+
+    func assetData(assetUrl: String) async throws -> Data {
+        let digits = assetUrl.filter(\.isNumber)
+        guard assetUrl.hasPrefix("/api/assets/"), let n = Int(digits) else { throw notFound("이미지를 찾을 수 없어요.") }
+        return Self.drawCharacter(index: n)
+    }
+
+    // MARK: 내부
+
+    private func nextId(_ prefix: String) -> String { counter += 1; return "\(prefix)_\(counter)" }
+    private func iso(_ d: Date) -> String { ISO8601DateFormatter().string(from: d) }
+    private func notFound(_ m: String) -> ApiError { ApiError(status: 404, code: ApiError.notFound, message: m, detail: nil) }
+    private func invalid(_ m: String, _ field: String) -> ApiError {
+        ApiError(status: 400, code: "INVALID_REQUEST", message: m, detail: ["field": .string(field)])
+    }
+    private func checkCustom(_ t: String?, _ field: String) throws {
+        let c = Survey.clean(t)
+        if c.isEmpty || c.count > Survey.customMax || (t ?? "").contains("\n") { throw invalid("글자 수를 확인해 주세요.", field) }
+    }
+    private func runningCandidates(_ r: FakeRound) -> [Candidate] {
+        r.assetIds.map { Candidate(candidateId: "can_\($0)", status: .running, assetUrl: nil) }
+    }
+
+    /// 끝난 라운드 중 후보가 1장 이상 성공한 것만 차감(계약 1.2).
+    private func isActive(_ roundId: String) -> Bool {
+        guard let r = rounds[roundId] else { return false }
+        return now().timeIntervalSince(r.start) < (delays.max() ?? 0)
+    }
+    private func quota(_ sessionId: String) -> Quota {
+        let used = (sessions[sessionId]?.rounds ?? []).filter { id in
+            guard let r = rounds[id] else { return false }
+            return !r.failAll && !isActive(id)
+        }.count
+        return Quota(roundsUsed: used, roundsMax: roundsMax, roundsLeft: max(0, roundsMax - used),
+                     editsUsed: 0, editsMax: editsMax, editsLeft: editsMax)
+    }
+
+    /// 코드로 그린 투명 PNG(색만 다른 둥근 캐릭터).
+    static func drawCharacter(index: Int) -> Data {
+        let palette: [(UIColor, UIColor)] = [
+            (UIColor(red: 0.91, green: 0.34, blue: 0.12, alpha: 1), UIColor(red: 0.37, green: 0.55, blue: 0.23, alpha: 1)),
+            (UIColor(red: 0.36, green: 0.58, blue: 0.85, alpha: 1), UIColor(red: 0.98, green: 0.80, blue: 0.30, alpha: 1)),
+            (UIColor(red: 0.86, green: 0.45, blue: 0.65, alpha: 1), UIColor(red: 0.45, green: 0.75, blue: 0.55, alpha: 1)),
+            (UIColor(red: 0.55, green: 0.45, blue: 0.80, alpha: 1), UIColor(red: 0.98, green: 0.65, blue: 0.35, alpha: 1)),
+        ]
+        let (body, leaf) = palette[index % palette.count]
+        let fmt = UIGraphicsImageRendererFormat(); fmt.opaque = false; fmt.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: 512, height: 512), format: fmt).pngData { ctx in
+            leaf.setFill()
+            UIBezierPath(ovalIn: CGRect(x: 226, y: 36, width: 60, height: 90)).fill()
+            body.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 76, y: 96, width: 360, height: 380), cornerRadius: 170).fill()
+            UIColor.white.setFill()
+            UIBezierPath(ovalIn: CGRect(x: 160, y: 230, width: 60, height: 70)).fill()
+            UIBezierPath(ovalIn: CGRect(x: 292, y: 230, width: 60, height: 70)).fill()
+            UIColor(white: 0.15, alpha: 1).setFill()
+            UIBezierPath(ovalIn: CGRect(x: 180, y: 258, width: 24, height: 30)).fill()
+            UIBezierPath(ovalIn: CGRect(x: 308, y: 258, width: 24, height: 30)).fill()
+            let smile = UIBezierPath(arcCenter: CGPoint(x: 256, y: 330), radius: 40, startAngle: 0.15 * .pi, endAngle: 0.85 * .pi, clockwise: true)
+            smile.lineWidth = 10; smile.lineCapStyle = .round
+            UIColor(white: 0.15, alpha: 1).setStroke(); smile.stroke()
+        }
+    }
+}
+import Foundation
+import Observation
+import UIKit
+import WidgetKit
+
+/// 사진 → 설문 → 생성 대기 → 후보 → 선택 흐름의 상태. 횟수는 서버 `quota` 만 따른다.
+@MainActor @Observable
+final class FlowModel {
+    enum Step { case restoring, entry, consent, photo, survey, waiting, candidates, selected, home }
+
+    private(set) var step: Step = .entry
+    private(set) var photoImage: UIImage?
+    private(set) var round: Round?
+    private(set) var images: [String: UIImage] = [:]   // candidateId → 선명한 결과
+    private(set) var quota: Quota?
+    private(set) var chosenImage: UIImage?
+    private(set) var waitStart = Date()
+    var survey = Survey(widgets: WidgetKind.allCases, style: .cute_3d, mood: "bright", comment: "")
+    var selectedCandidateId: String?
+    var message: String?
+    var fieldErrors: [String: String] = [:]   // styleText / moodText / comment → 서버 메시지
+    var busy = false
+    private(set) var home: HomeModel?
+
+    private let api: CharacterApi
+    private let defaults: UserDefaults
+    private let store: SharedStore?
+    private let reloadWidgets: () -> Void
+    private var sessionId: String?
+    private var characterId: String?
+    private var photoId: String?
+    private var photoData: Data?
+    private var rerollWithNewPhoto = false
+    private var pollTask: Task<Void, Never>?
+    private static let sessionKey = "flow.sessionId"
+    private static let homeCharacterKey = "home.characterId"   // 위젯 저장소에 올라간 캐릭터
+
+    init(api: CharacterApi, defaults: UserDefaults = .standard, store: SharedStore? = SharedStore(),
+         reloadWidgets: @escaping () -> Void = { WidgetCenter.shared.reloadAllTimelines() }) {
+        self.api = api
+        self.defaults = defaults
+        self.store = store
+        self.reloadWidgets = reloadWidgets
+        self.sessionId = defaults.string(forKey: Self.sessionKey)
+    }
+
+    var roundsLeft: Int { quota?.roundsLeft ?? 0 }
+    var hasPhoto: Bool { photoImage != nil || photoId != nil }
+
+    // MARK: 화면 이동
+
+    func goConsent() { message = nil; step = .consent }
+    func agree() { message = nil; step = .photo }
+
+    func setPhoto(data: Data) {
+        photoData = data
+        photoImage = UIImage(data: data)
+        message = nil
+    }
+
+    func backToPhoto(forReroll: Bool) {
+        rerollWithNewPhoto = forReroll
+        message = nil
+        step = .photo
+    }
+
+    func backToSurvey() { stopPolling(); message = nil; step = .survey }
+
+    // MARK: 동작
+
+    /// 앱을 다시 열었을 때: 세션 조회 한 번으로 제자리를 찾는다.
+    func restore() async {
+        guard let id = sessionId else {
+            if hasStoredCharacter { openHome() } else { step = .entry }
+            return
+        }
+        step = .restoring
+        do {
+            let s = try await api.session(sessionId: id)
+            quota = s.quota
+            photoId = s.photos.last?.photoId
+            if let sv = s.survey { survey = sv }
+            if let job = s.activeJob, job.kind == "round" {
+                waitStart = Date(); step = .waiting; startPolling(roundId: job.id); return
+            }
+            characterId = s.characterId
+            // 이미 위젯에 올린 캐릭터를 그대로 쓰는 세션이면 곧바로 Home.
+            if let cid = s.characterId, cid == defaults.string(forKey: Self.homeCharacterKey), hasStoredCharacter {
+                openHome(); return
+            }
+            if let cid = s.characterId {
+                let c = try await api.character(characterId: cid)
+                if let url = c.adoptedAssetUrl, let d = try? await api.assetData(assetUrl: url) { chosenImage = UIImage(data: d) }
+                step = .selected; return
+            }
+            if let last = s.rounds.last(where: { $0.status == .succeeded }) {
+                let r = try await api.round(roundId: last.roundId)
+                await loadImages(r)
+                round = r; quota = r.quota; step = .candidates; return
+            }
+            step = (s.survey != nil && photoId != nil) ? .survey : .entry
+        } catch let e as ApiError where e.code == ApiError.notFound {
+            forgetSession(); step = .entry
+        } catch {
+            message = errorText(error); step = .entry
+        }
+    }
+
+    /// 사진 올리기 → (다시 뽑기 중이면 바로 라운드, 아니면 설문)
+    func submitPhoto() async {
+        guard let data = photoData else { return }
+        await run {
+            let sid = try await self.ensureSession()
+            let up = try await self.api.uploadPhoto(sessionId: sid, data: data, filename: "photo.jpg", mimeType: "image/jpeg")
+            self.photoId = up.photoId
+            self.photoData = nil
+            if self.rerollWithNewPhoto {
+                self.rerollWithNewPhoto = false
+                try await self.beginRound()
+            } else {
+                self.step = .survey
+            }
+        }
+    }
+
+    func submitSurvey() async {
+        await run {
+            let sid = try await self.ensureSession()
+            self.fieldErrors = [:]
+            let saved = try await self.api.saveSurvey(sessionId: sid, survey: self.survey.forUpload)
+            // 적던 글은 칩을 바꿔도 남겨 둔다.
+            self.survey.styleText = self.survey.styleText ?? saved.styleText
+            self.survey.moodText = self.survey.moodText ?? saved.moodText
+            try await self.beginRound()
+        }
+    }
+
+    func rerollSamePhoto() async { await run { try await self.beginRound() } }
+
+    func chooseSelected() async {
+        guard let sid = sessionId, let cid = selectedCandidateId else { return }
+        await run {
+            let info = try await self.api.select(sessionId: sid, candidateId: cid)
+            self.characterId = info.characterId
+            self.chosenImage = self.images[cid]
+            self.step = .selected
+        }
+    }
+
+    /// 위젯 세트로: 채택한 캐릭터와 팔레트를 받아 공유 저장소에 쓰고 위젯을 갱신한다.
+    func goHome() async {
+        guard let cid = characterId else { return }
+        await run {
+            guard let store = self.store else {
+                self.message = "위젯과 데이터를 나누는 저장소를 열지 못했어요."
+                return
+            }
+            let info = try await self.api.character(characterId: cid)
+            guard let url = info.adoptedAssetUrl else { throw ApiError(status: 404, code: ApiError.notFound, message: "캐릭터 이미지를 찾을 수 없어요.", detail: nil) }
+            let png = try await self.api.assetData(assetUrl: url)
+            try HomeLogic.store(character: png, palette: info.palette, in: store)
+            self.defaults.set(cid, forKey: Self.homeCharacterKey)
+            self.reloadWidgets()
+            self.openHome()
+        }
+    }
+
+    /// 저장소에 캐릭터가 있으면 Home 에서 다시 시작할 수 있다.
+    var hasStoredCharacter: Bool { store?.readCharacter() != nil && store?.readData() != nil }
+    func returnHome() { if hasStoredCharacter { openHome() } }
+
+    private func openHome() {
+        message = nil
+        home = HomeModel(store: store, reload: reloadWidgets)
+        step = .home
+    }
+
+    func restart() {
+        stopPolling()
+        forgetSession()
+        photoImage = nil; photoData = nil; photoId = nil; round = nil; images = [:]
+        quota = nil; chosenImage = nil; selectedCandidateId = nil; message = nil
+        step = .entry
+    }
+
+    // MARK: 내부
+
+    private func run(_ work: @escaping () async throws -> Void) async {
+        guard !busy else { return }
+        busy = true; message = nil
+        defer { busy = false }
+        do { try await work() }
+        catch {
+            if let e = error as? ApiError, e.code == "SAFETY_REJECTED",
+               let f = e.detailString("field"), ["styleText", "moodText", "comment"].contains(f) {
+                fieldErrors[f] = e.message   // 칸 아래에만 보여 준다. 설문 화면에 머문다.
+            } else {
+                message = errorText(error)
+            }
+        }
+    }
+
+    private func errorText(_ e: Error) -> String {
+        (e as? ApiError)?.message ?? "문제가 생겼어요. 잠시 뒤 다시 시도해 주세요."
+    }
+
+    private func ensureSession() async throws -> String {
+        if let id = sessionId { return id }
+        let s = try await api.createSession()
+        sessionId = s.sessionId
+        quota = s.quota
+        defaults.set(s.sessionId, forKey: Self.sessionKey)
+        return s.sessionId
+    }
+
+    private func forgetSession() {
+        sessionId = nil
+        defaults.removeObject(forKey: Self.sessionKey)
+    }
+
+    private func beginRound() async throws {
+        guard let sid = sessionId, let pid = photoId else { return }
+        let started = try await api.startRound(sessionId: sid, photoId: pid, idempotencyKey: UUID().uuidString)
+        quota = started.quota
+        round = nil; images = [:]; selectedCandidateId = nil
+        waitStart = Date()
+        step = .waiting
+        startPolling(roundId: started.roundId)
+    }
+
+    private func stopPolling() { pollTask?.cancel(); pollTask = nil }
+
+    private func startPolling(roundId: String) {
+        stopPolling()
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                do {
+                    let r = try await self.api.round(roundId: roundId)
+                    if Task.isCancelled { return }
+                    await self.loadImages(r)
+                    self.round = r
+                    self.quota = r.quota
+                    if !r.status.isActive {
+                        await self.finish(r)
+                        return
+                    }
+                } catch {
+                    if Task.isCancelled { return }
+                    self.message = self.errorText(error)
+                }
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+        }
+    }
+
+    private func finish(_ r: Round) async {
+        if r.status == .succeeded {
+            try? await Task.sleep(nanoseconds: 1_200_000_000)   // 마지막 카드가 선명해지는 모습을 잠깐 보여 준다
+            if Task.isCancelled { return }
+            message = nil
+            step = .candidates
+        } else {
+            message = r.error?.message ?? "캐릭터를 만들지 못했어요."
+        }
+    }
+
+    private func loadImages(_ r: Round) async {
+        for c in r.candidates where c.status == .succeeded && images[c.candidateId] == nil {
+            if let url = c.assetUrl, let d = try? await api.assetData(assetUrl: url), let img = UIImage(data: d) {
+                images[c.candidateId] = img
+            }
+        }
+    }
+
+    // MARK: 데모(스크린샷용)
+
+    /// `-demoScreen <이름>` 으로 한 화면을 바로 띄운다. 가짜 클라이언트에서만 쓴다.
+    func runDemo(_ name: String) async {
+        let sample = SamplePhoto.jpegData()
+        switch name {
+        case "entry": step = .entry
+        case "consent": step = .consent
+        case "photo": setPhoto(data: sample); step = .photo
+        case "survey": setPhoto(data: sample); survey.comment = ""; step = .survey
+        case "survey-custom":
+            setPhoto(data: sample); step = .survey
+            survey.style = .custom; survey.styleText = "크레파스 낙서"
+        case "survey-rejected":
+            setPhoto(data: sample); step = .survey
+            survey.style = .custom; survey.styleText = "거부될 만화 캐릭터"
+            await submitSurvey()
+        case "waiting", "candidates", "exhausted", "selected", "home", "home-edit", "home-guide":
+            setPhoto(data: sample)
+            await submitPhoto2(sample)
+            if name == "waiting" { return }
+            await waitFor(.candidates)
+            if name == "exhausted" {
+                await rerollSamePhoto()
+                await waitFor(.waiting); await waitFor(.candidates)
+            }
+            if name == "selected" || name.hasPrefix("home"), let first = round?.candidates.first(where: { $0.status == .succeeded }) {
+                selectedCandidateId = first.candidateId
+                await chooseSelected()
+            }
+            if name.hasPrefix("home") {
+                await goHome()
+                if name == "home-edit" { home?.demoEdit() }
+                if name == "home-guide" { home?.showGuide = true }
+            }
+        default: step = .entry
+        }
+    }
+
+    private func submitPhoto2(_ data: Data) async {
+        await submitPhoto()
+        await submitSurvey()
+    }
+
+    private func waitFor(_ s: Step) async {
+        for _ in 0..<200 where step != s { try? await Task.sleep(nanoseconds: 100_000_000) }
+    }
+}

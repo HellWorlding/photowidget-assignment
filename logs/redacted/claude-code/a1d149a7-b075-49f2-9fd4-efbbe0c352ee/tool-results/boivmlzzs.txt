@@ -1,0 +1,573 @@
+package com.photowidget.server.security
+
+import com.photowidget.server.web.ApiException
+import com.photowidget.server.web.ErrorBody
+import com.photowidget.server.web.ErrorPayload
+import jakarta.servlet.FilterChain
+import jakarta.servlet.http.HttpServletRequest
+import jakarta.servlet.http.HttpServletResponse
+import org.slf4j.LoggerFactory
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.http.MediaType
+import org.springframework.security.authentication.AuthenticationTrustResolverImpl
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity
+import org.springframework.security.config.annotation.web.builders.HttpSecurity
+import org.springframework.security.config.http.SessionCreationPolicy
+import org.springframework.security.core.authority.SimpleGrantedAuthority
+import org.springframework.security.core.context.SecurityContextHolder
+import org.springframework.security.core.userdetails.UserDetailsService
+import org.springframework.security.core.userdetails.UsernameNotFoundException
+import org.springframework.security.web.AuthenticationEntryPoint
+import org.springframework.security.web.SecurityFilterChain
+import org.springframework.security.web.access.AccessDeniedHandler
+import org.springframework.security.web.firewall.HttpStatusRequestRejectedHandler
+import org.springframework.security.web.authentication.AnonymousAuthenticationFilter
+import org.springframework.security.web.authentication.preauth.PreAuthenticatedAuthenticationToken
+import org.springframework.web.filter.OncePerRequestFilter
+import tools.jackson.databind.json.JsonMapper
+import java.security.MessageDigest
+
+/** 권한 이름의 유일한 자리. 모든 접근 코드 보유자가 같은 권한(FREE_TIER)을 받는다. */
+object Authorities {
+    const val FREE_TIER = "FREE_TIER"
+
+    /** `@PreAuthorize` 에 붙이는 식. */
+    const val REQUIRES_FREE_TIER = "hasAuthority('$FREE_TIER')"
+}
+
+const val ACCESS_CODE_HEADER = "X-Demo-Access-Code"
+
+/**
+ * 헤더의 접근 코드가 설정값과 같으면 [Authorities.FREE_TIER] 를 가진 사전 인증 토큰을 넣는다(로그인 없음).
+ * 틀리거나 없거나 설정값이 비어 있으면 아무것도 넣지 않는다(익명). 코드 값은 로그에 남기지 않는다.
+ */
+class AccessCodeFilter(configured: String) : OncePerRequestFilter() {
+    private val expected: ByteArray? = configured.takeIf { it.isNotBlank() }?.let(::sha256)
+
+    override fun doFilterInternal(request: HttpServletRequest, response: HttpServletResponse, chain: FilterChain) {
+        // 방화벽은 헤더 값을 읽을 때 검사한다(비ASCII 등). 거부되면 코드가 없는 것으로 본다(익명 → 401).
+        val given = try { request.getHeader(ACCESS_CODE_HEADER) } catch (_: org.springframework.security.web.firewall.RequestRejectedException) { null }
+        // 둘 다 SHA-256 으로 길이를 맞춘 뒤 상수 시간으로 비교한다.
+        if (expected != null && given != null && MessageDigest.isEqual(expected, sha256(given))) {
+            val context = SecurityContextHolder.getContextHolderStrategy().createEmptyContext()
+            context.authentication = PreAuthenticatedAuthenticationToken(
+                "demo-access", null, listOf(SimpleGrantedAuthority(Authorities.FREE_TIER)),
+            )
+            SecurityContextHolder.getContextHolderStrategy().context = context
+        }
+        chain.doFilter(request, response)
+    }
+
+    private fun sha256(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8))
+}
+
+/** 메서드 보안 거부([org.springframework.security.access.AccessDeniedException])를 계약 오류로. 익명이면 401, 아니면 403. */
+fun denial(): ApiException {
+    val auth = SecurityContextHolder.getContext().authentication
+    return if (auth == null || AuthenticationTrustResolverImpl().isAnonymous(auth)) ApiException.unauthorized() else ApiException.forbidden()
+}
+
+private val errorJson = JsonMapper.builder().build()
+
+private fun HttpServletResponse.writeError(e: ApiException) {
+    status = e.status.value()
+    contentType = MediaType.APPLICATION_JSON_VALUE
+    characterEncoding = "UTF-8"
+    writer.write(errorJson.writeValueAsString(ErrorBody(ErrorPayload(e.code, e.message, e.detail))))
+}
+
+@Configuration
+@EnableMethodSecurity
+class SecurityConfig(@org.springframework.beans.factory.annotation.Value("\${app.security.access-code:}") private val accessCode: String) {
+    private val log = LoggerFactory.getLogger(javaClass)
+
+    /**
+     * 경로 규칙으로는 막지 않는다(전부 permitAll). 막는 곳은 컨트롤러 메서드의 `@PreAuthorize` 다.
+     * 무상태·CSRF 끔(쿠키 없는 API)·로그인 화면 없음.
+     */
+    @Bean
+    fun securityFilterChain(http: HttpSecurity): SecurityFilterChain {
+        if (accessCode.isBlank()) log.warn("접근 코드가 설정되지 않아 라운드·수정·설문 저장이 모두 거부된다.")
+        return http
+            .csrf { it.disable() }
+            .formLogin { it.disable() }
+            .httpBasic { it.disable() }
+            .logout { it.disable() }
+            .requestCache { it.disable() }
+            .sessionManagement { it.sessionCreationPolicy(SessionCreationPolicy.STATELESS) }
+            .authorizeHttpRequests { it.anyRequest().permitAll() }
+            .exceptionHandling {
+                it.authenticationEntryPoint(AuthenticationEntryPoint { _, res, _ -> res.writeError(ApiException.unauthorized()) })
+                    .accessDeniedHandler(AccessDeniedHandler { _, res, _ -> res.writeError(ApiException.forbidden()) })
+            }
+            .addFilterBefore(AccessCodeFilter(accessCode), AnonymousAuthenticationFilter::class.java)
+            .build()
+    }
+
+    /**
+     * 보안 방화벽이 거부하는 주소(`..%2F` 처럼 정규화되지 않은 경로, `;`, `\` 등)는 기본이 400 이다.
+     * 보안 도입 전에는 이런 주소가 경로 없음 404 였으므로, 응답을 바꾸지 않으려고 404 로 돌려준다(본문은 /error 가 JSON 으로).
+     */
+    @Bean
+    fun requestRejectedHandler() = HttpStatusRequestRejectedHandler(404)
+
+    /** 사용자가 없다. 이것이 있으면 Boot 가 임시 비밀번호의 기본 사용자를 만들지 않는다. */
+    @Bean
+    fun noUsers() = UserDetailsService { throw UsernameNotFoundException("no users") }
+}
+package com.photowidget.server.storage
+
+import com.photowidget.server.config.AppProperties
+import org.springframework.stereotype.Component
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+
+class StoredPhoto(val bytes: ByteArray, val format: ImageFormat)
+
+/**
+ * 사진과 자산(PNG)을 `<data-dir>/photos`, `<data-dir>/assets` 에 둔다.
+ * 파일 이름은 서버가 만든 id 뿐이고, id 는 허용 문자만 통과시켜 경로 탈출을 막는다.
+ */
+@Component
+class FileStore(props: AppProperties) {
+    private val root: Path = Path.of(props.dataDir).toAbsolutePath().normalize()
+    private val photos: Path = root.resolve("photos")
+    private val assets: Path = root.resolve("assets")
+
+    init {
+        Files.createDirectories(photos)
+        Files.createDirectories(assets)
+    }
+
+    fun savePhoto(photoId: String, format: ImageFormat, bytes: ByteArray) {
+        require(validId(photoId))
+        write(photos.resolve("$photoId.${format.extension}"), bytes)
+    }
+
+    /** 올린 사진 바이트와 형식. 없거나 id 모양이 틀리면 null. 라운드가 공급자에 참조 사진을 넘길 때 쓴다. */
+    fun readPhoto(photoId: String): StoredPhoto? {
+        if (!validId(photoId)) return null
+        for (format in ImageFormat.entries) {
+            val file = photos.resolve("$photoId.${format.extension}")
+            if (Files.isRegularFile(file)) return StoredPhoto(Files.readAllBytes(file), format)
+        }
+        return null
+    }
+
+    /** 생성 이미지(자산)를 넣는다. 뒤 조각의 이미지 생성과 테스트가 쓴다. */
+    fun putAsset(assetId: String, png: ByteArray) {
+        require(validId(assetId))
+        write(assets.resolve("$assetId.png"), png)
+    }
+
+    /** 자산 PNG 바이트. 없거나 id 모양이 틀리면 null. */
+    fun readAsset(assetId: String): ByteArray? {
+        if (!validId(assetId)) return null
+        val file = assets.resolve("$assetId.png")
+        return if (Files.isRegularFile(file)) Files.readAllBytes(file) else null
+    }
+
+    private fun write(target: Path, bytes: ByteArray) {
+        val tmp = Files.createTempFile(target.parent, ".tmp-", ".part")
+        Files.write(tmp, bytes)
+        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
+    }
+
+    private fun validId(id: String) = id.isNotEmpty() && id.length <= 64 && id.all { it.isLetterOrDigit() && it.code < 128 || it == '_' }
+}
+package com.photowidget.server.session
+
+import com.fasterxml.jackson.annotation.JsonIgnore
+import com.photowidget.server.quota.QuotaPolicy
+
+/** 계약 1.2. 수치의 원본은 quota/QuotaPolicy, 사용량은 세션 행(QuotaStore)이다. */
+data class Quota(
+    val roundsUsed: Int, val roundsMax: Int, val roundsLeft: Int,
+    val editsUsed: Int, val editsMax: Int, val editsLeft: Int,
+) {
+    companion object {
+        const val ROUNDS_MAX = QuotaPolicy.ROUNDS_MAX
+        const val EDITS_MAX = QuotaPolicy.EDITS_MAX
+        fun of(roundsUsed: Int, editsUsed: Int) =
+            Quota(roundsUsed, ROUNDS_MAX, maxOf(ROUNDS_MAX - roundsUsed, 0), editsUsed, EDITS_MAX, maxOf(EDITS_MAX - editsUsed, 0))
+        fun fresh() = of(0, 0)
+    }
+}
+
+data class Survey(
+    val widgets: List<String>, val style: String, val mood: String, val comment: String,
+    val styleText: String? = null, val moodText: String? = null,
+) {
+    /** Brief 에 들어갈 스타일. `custom` 이면 사용자 글(공백 제거·30자 자르기·따옴표), 아니면 고정 칩 값. */
+    @get:JsonIgnore
+    val effectiveStyle: String get() = if (style == CUSTOM) quoteUserText(styleText) else style
+
+    @get:JsonIgnore
+    val effectiveMood: String get() = if (mood == CUSTOM) quoteUserText(moodText) else mood
+}
+
+const val CUSTOM = "custom"
+const val CUSTOM_TEXT_MAX = 30
+
+/** 따옴표 역할을 하는 문자(ASCII·둥근·전각·각괄호 따옴표 등). 사용자 글 안에서는 지운다. */
+private val QUOTE_LIKE = Regex("[\"'`\u00AB\u00BB\u2018-\u201F\u2039\u203A\u300C-\u300F\uFF02\uFF07]")
+
+/** 사용자 글을 프롬프트에 넣을 모양으로: 따옴표류를 지우고 코드 포인트 30개로 자른 뒤 큰따옴표로 감싼다. */
+fun quoteUserText(t: String?): String {
+    val clean = QUOTE_LIKE.replace(normalizeUserText(t ?: ""), "")
+    val cut = clean.codePoints().limit(CUSTOM_TEXT_MAX.toLong()).toArray().let { String(it, 0, it.size) }
+    return "\"" + cut.trim() + "\""
+}
+
+/** NFKC 정규화 + 앞뒤 공백 제거. 검증·분류·프롬프트가 모두 같은 글을 보게 한다. */
+fun normalizeUserText(t: String): String = java.text.Normalizer.normalize(t, java.text.Normalizer.Form.NFKC).trim()
+
+/** 줄·문단 구분자, 서식 문자(방향 뒤집기·폭 없는 공백 등), 제어 문자가 있으면 true. */
+fun hasForbiddenChars(t: String): Boolean = t.codePoints().anyMatch {
+    val type = Character.getType(it).toByte()
+    Character.isISOControl(it) || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR ||
+        type == Character.FORMAT || type == Character.CONTROL
+}
+
+fun codePointLength(t: String): Int = t.codePointCount(0, t.length)
+
+data class SessionRecord(val id: String, val createdAt: String)
+
+/** 설문 허용값(계약 2.3). */
+val STYLES = setOf("cute_3d", "watercolor", "flat_minimal", "pixel", CUSTOM)
+
+/** 분위기 허용값(계약 2.3). 자유 문자열은 `custom` + `moodText` 로만 받는다(안전 검사를 피하는 길을 막는다). */
+val MOODS = setOf("bright", "calm", "lively", "cozy", CUSTOM)
+val WIDGETS = setOf("todo", "dday", "calendar")
+package com.photowidget.server.session
+
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.stereotype.Repository
+import java.util.UUID
+
+@Repository
+class SessionRepository(private val db: JdbcClient) {
+    fun newId(prefix: String) = prefix + "_" + UUID.randomUUID().toString().replace("-", "").take(16)
+
+    fun insertSession(s: SessionRecord) {
+        db.sql("INSERT INTO sessions(id, created_at) VALUES (?, ?)").params(s.id, s.createdAt).update()
+    }
+
+    fun findSession(id: String): SessionRecord? =
+        db.sql("SELECT id, created_at FROM sessions WHERE id = ?").param(id)
+            .query { rs, _ -> SessionRecord(rs.getString("id"), rs.getString("created_at")) }.optional().orElse(null)
+
+    fun insertPhoto(id: String, sessionId: String, createdAt: String) {
+        db.sql("INSERT INTO photos(id, session_id, created_at) VALUES (?, ?, ?)")
+            .params(id, sessionId, createdAt).update()
+    }
+
+    fun photoIds(sessionId: String): List<String> =
+        db.sql("SELECT id FROM photos WHERE session_id = ? ORDER BY created_at, id").param(sessionId)
+            .query(String::class.java).list().filterNotNull()
+
+    fun upsertSurvey(sessionId: String, s: Survey) {
+        db.sql("MERGE INTO surveys(session_id, widgets, style, mood, comment, style_text, mood_text) KEY(session_id) VALUES (?, ?, ?, ?, ?, ?, ?)")
+            .params(listOf(sessionId, s.widgets.joinToString(","), s.style, s.mood, s.comment, s.styleText, s.moodText)).update()
+    }
+
+    fun findSurvey(sessionId: String): Survey? =
+        db.sql("SELECT widgets, style, mood, comment, style_text, mood_text FROM surveys WHERE session_id = ?").param(sessionId)
+            .query { rs, _ ->
+                Survey(rs.getString("widgets").split(","), rs.getString("style"), rs.getString("mood"), rs.getString("comment"),
+                    rs.getString("style_text"), rs.getString("mood_text"))
+            }.optional().orElse(null)
+}
+package com.photowidget.server.session
+
+import com.photowidget.server.port.Classification
+import com.photowidget.server.port.CommentClassifier
+import com.photowidget.server.quota.QuotaStore
+import com.photowidget.server.round.RoundRepository
+import com.photowidget.server.storage.FileStore
+import com.photowidget.server.storage.ImageDimensions
+import com.photowidget.server.storage.ImageSniffer
+import com.photowidget.server.web.ApiException
+import com.photowidget.server.web.MAX_PHOTO_BYTES
+import com.photowidget.server.web.MAX_PHOTO_PIXELS
+import org.springframework.stereotype.Service
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+
+data class SessionView(
+    val sessionId: String,
+    val createdAt: String,
+    val photos: List<Map<String, String>>,
+    val survey: Survey?,
+    val rounds: List<Map<String, String>>,
+    val activeJob: Map<String, String>?,
+    val characterId: String?,
+    val quota: Quota,
+)
+
+@Service
+class SessionService(
+    private val repo: SessionRepository,
+    private val files: FileStore,
+    private val quotas: QuotaStore,
+    private val rounds: RoundRepository,
+    private val classifier: CommentClassifier,
+) {
+    private fun now() = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString()
+
+    fun create(): SessionRecord =
+        SessionRecord(repo.newId("ses"), now()).also(repo::insertSession)
+
+    private fun require(sessionId: String): SessionRecord =
+        repo.findSession(sessionId) ?: throw ApiException.notFound("세션을 찾을 수 없어요.")
+
+    fun addPhoto(sessionId: String, consent: String?, bytes: ByteArray?): String {
+        require(sessionId)
+        if (consent != "true") throw ApiException.invalid("사진 사용에 동의해 주세요.", "consent")
+        if (bytes == null) throw ApiException.invalid("사진 파일을 보내 주세요.", "file")
+        if (bytes.size > MAX_PHOTO_BYTES) throw ApiException.fileTooLarge()
+        val format = ImageSniffer.sniff(bytes.copyOf(minOf(bytes.size, 16))) ?: throw ApiException.unsupportedMedia()
+        val dim = ImageDimensions.read(bytes, format)
+        if (dim == null || dim.width <= 0 || dim.height <= 0) throw ApiException.unsupportedMedia()
+        if (dim.width > MAX_PHOTO_PIXELS || dim.height > MAX_PHOTO_PIXELS) throw ApiException.imageTooLarge()
+        val photoId = repo.newId("pho")
+        files.savePhoto(photoId, format, bytes)
+        repo.insertPhoto(photoId, sessionId, now())
+        return photoId
+    }
+
+    fun saveSurvey(sessionId: String, s: Survey): Survey {
+        require(sessionId)
+        // 사용자가 직접 적은 글은 수정 지시와 같은 분류기를 탄다. 순서: comment → styleText → moodText, 첫 거부에서 멈춘다.
+        for ((field, text) in listOf("comment" to s.comment, "styleText" to s.styleText, "moodText" to s.moodText)) {
+            if (text.isNullOrEmpty()) continue
+            (classifier.classify(text) as? Classification.Reject)?.let { throw ApiException.safetyRejected(it.reason, field) }
+        }
+        repo.upsertSurvey(sessionId, s)
+        return s
+    }
+
+    fun view(sessionId: String): SessionView {
+        val s = require(sessionId)
+        return SessionView(
+            s.id, s.createdAt, repo.photoIds(s.id).map { mapOf("photoId" to it) },
+            repo.findSurvey(s.id), rounds.roundSummaries(s.id), rounds.activeJob(s.id),
+            rounds.currentCharacterId(s.id), quotas.of(s.id),
+        )
+    }
+}
+package com.photowidget.server.round
+
+import com.photowidget.server.job.JobStatus
+import com.photowidget.server.quota.DailyImageLimit
+import com.photowidget.server.quota.QuotaPolicy
+import com.photowidget.server.quota.QuotaStore
+import com.photowidget.server.session.SessionRepository
+import com.photowidget.server.web.ApiException
+import org.springframework.stereotype.Service
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
+import java.time.Clock
+import java.time.temporal.ChronoUnit
+
+const val MAX_KEY_LENGTH = 100
+
+/** Idempotency-Key 헤더 검사(계약 1.4). 없거나 비었거나 너무 길면 400. */
+fun requireKey(key: String?): String {
+    if (key.isNullOrBlank() || key.length > MAX_KEY_LENGTH) {
+        throw ApiException.invalid("요청을 다시 보내 주세요.", "Idempotency-Key")
+    }
+    return key
+}
+
+@Service
+class RoundService(
+    private val repo: RoundRepository,
+    private val sessions: SessionRepository,
+    private val quotas: QuotaStore,
+    private val daily: DailyImageLimit,
+    private val runner: RoundRunner,
+    private val clock: Clock,
+    txManager: PlatformTransactionManager,
+) {
+    private val tx = TransactionTemplate(txManager)
+    private val lock = Any()
+
+    private fun now() = clock.instant().truncatedTo(ChronoUnit.SECONDS).toString()
+
+    /** 계약 2.4. 검사 순서: 세션 → 키 → 같은 키 → 본문 → 설문 → 사진 → 진행 중 → 횟수 → 하루 상한. */
+    fun start(sessionId: String, keyHeader: String?, body: StartRoundRequest): RoundStarted {
+        sessions.findSession(sessionId) ?: throw ApiException.notFound("세션을 찾을 수 없어요.")
+        val key = requireKey(keyHeader)
+        val created = synchronized(lock) {
+            repo.findRoundByKey(sessionId, key)?.let { return RoundStarted(it.id, JobStatus.PENDING, quotas.of(sessionId)) }
+            val photoId = body.photoId?.takeIf { it.isNotBlank() } ?: throw ApiException.invalid("사진을 골라 주세요.", "photoId")
+            sessions.findSurvey(sessionId) ?: throw ApiException.invalidState("먼저 설문을 저장해 주세요.")
+            if (photoId !in sessions.photoIds(sessionId)) throw ApiException.notFound("사진을 찾을 수 없어요.")
+            repo.activeRoundId(sessionId)?.let { throw ApiException.jobInProgress(it) }
+            if (!QuotaPolicy.roundAllowed(quotas.of(sessionId).roundsUsed)) throw ApiException.quotaExceeded("round")
+            if (daily.remaining() < QuotaPolicy.IMAGE_CALLS_PER_ROUND_MAX) throw ApiException.dailyLimitReached()
+            val id = sessions.newId("rnd")
+            tx.executeWithoutResult {
+                repo.insertRound(id, sessionId, photoId, key, now(), List(QuotaPolicy.CANDIDATES_PER_ROUND) { sessions.newId("can") })
+            }
+            id
+        }
+        runner.launch(created)
+        return RoundStarted(created, JobStatus.PENDING, quotas.of(sessionId))
+    }
+
+    /** 계약 2.5. 후보가 하나도 못 나온 라운드(FAILED·REJECTED)는 candidates 를 비워 준다. */
+    fun view(roundId: String): RoundView {
+        val r = repo.findRound(roundId) ?: throw ApiException.notFound("작업을 찾을 수 없어요.")
+        val candidates = if (r.status == JobStatus.FAILED || r.status == JobStatus.REJECTED) emptyList() else
+            repo.candidates(roundId).map { CandidateView(it.id, it.status, assetUrl(it.assetId)) }
+        return RoundView(r.id, r.sessionId, r.photoId, r.status, candidates, errorInfo(r.errorCode, false), quotas.of(r.sessionId))
+    }
+
+    /** 계약 2.6. 끝난(SUCCEEDED) 라운드의 성공한 후보만 고를 수 있다. 다시 고르면 새 캐릭터다. */
+    fun select(sessionId: String, body: SelectionRequest): CharacterView {
+        sessions.findSession(sessionId) ?: throw ApiException.notFound("세션을 찾을 수 없어요.")
+        val candidateId = body.candidateId?.takeIf { it.isNotBlank() } ?: throw ApiException.invalid("후보를 골라 주세요.", "candidateId")
+        val cand = repo.findCandidate(candidateId)
+        val round = cand?.let { repo.findRound(it.roundId) }
+        if (cand == null || round == null || round.sessionId != sessionId) throw ApiException.notFound("후보를 찾을 수 없어요.")
+        val assetId = cand.assetId
+        if (cand.status != JobStatus.SUCCEEDED || round.status != JobStatus.SUCCEEDED || assetId == null || round.palette == null) {
+            throw ApiException.invalidState("아직 고를 수 없는 후보예요.")
+        }
+        val id = sessions.newId("chr")
+        tx.executeWithoutResult { repo.insertCharacter(id, sessionId, candidateId, assetId, round.palette, now()) }
+        return CharacterService.view(repo, repo.findCharacter(id)!!)
+    }
+}
+package com.photowidget.server.config
+
+import org.springframework.beans.factory.annotation.Value
+import org.springframework.stereotype.Component
+
+/** 실행 중 생기는 모든 파일(DB, 사진, 자산)의 뿌리 폴더. 설정값 `app.data-dir` 하나로 정한다. */
+@Component
+class AppProperties(
+    @Value("\${app.data-dir}") val dataDir: String,
+)
+
+/**
+ * 공급자 API 키 자리. 값은 환경변수에서만 읽고, 없으면 빈 문자열이다(이 조각은 키 없이 뜬다).
+ * toString 을 막아 로그에 키가 찍히지 않게 한다.
+ */
+@Component
+class ProviderKeys(
+    @Value("\${ANTHROPIC_API_KEY:}") val anthropicApiKey: String,
+) {
+    override fun toString(): String = "ProviderKeys(***)"
+}
+CREATE TABLE IF NOT EXISTS sessions (
+    id VARCHAR(64) PRIMARY KEY,
+    created_at VARCHAR(32) NOT NULL
+);
+CREATE TABLE IF NOT EXISTS photos (
+    id VARCHAR(64) PRIMARY KEY,
+    session_id VARCHAR(64) NOT NULL REFERENCES sessions(id),
+    created_at VARCHAR(32) NOT NULL
+);
+CREATE TABLE IF NOT EXISTS surveys (
+    session_id VARCHAR(64) PRIMARY KEY REFERENCES sessions(id),
+    widgets VARCHAR(64) NOT NULL,
+    style VARCHAR(32) NOT NULL,
+    mood VARCHAR(40) NOT NULL,
+    comment VARCHAR(300) NOT NULL
+);
+## 2. 엔드포인트
+
+### 2.1 세션 만들기 — `POST /api/sessions`
+요청 본문 없음. → `201`
+```json
+{"sessionId": "ses_01", "createdAt": "2026-12-19T13:41:00Z", "quota": {"roundsUsed": 0, "roundsMax": 2, "roundsLeft": 2, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
+```
+
+### 2.2 사진 올리기 — `POST /api/sessions/{sessionId}/photos`
+`multipart/form-data`: `file`(JPG·PNG·HEIC, 15MB 이하, 가로·세로 각각 8000픽셀 이하), `consent`=`true`(업로드 전 고지에 동의했다는 표시. 없거나 false 면 `400`). 한 세션에 여러 장 올릴 수 있다(다른 사진으로 다시 뽑기). → `201`
+```json
+{"photoId": "pho_01", "analysis": null}
+```
+`analysis` 는 사진 분석이 켜져 있을 때만 채워진다 [예약]. 꺼져 있으면 `null` 이고 앱은 설문 기본값을 고정값으로 쓴다.
+```json
+{"photoId": "pho_01", "analysis": {"subject": "orange bell pepper", "subjectType": "object", "dominantColors": ["#E8571E", "#5E8C3A"], "suggested": {"style": "cute_3d", "mood": "bright"}}}
+```
+오류: `400`(consent), `404`, `413`, `415`, `422 IMAGE_TOO_LARGE`, `422 PERSON_NOT_SUPPORTED`.
+
+업로드 방어(2026-12-20 사용자 결정): ① 15MB 를 넘으면 본문을 다 받기 전에 멀티파트 단계에서 `413` ② 형식 판정 뒤 **전체 디코딩 없이 헤더만 읽어** 가로·세로를 구하고, 어느 한쪽이라도 8000픽셀을 넘으면 `422 IMAGE_TOO_LARGE`(`detail.maxPixels` = 8000). 헤더에서 크기를 읽지 못하면(잘렸거나 깨진 파일) `415 UNSUPPORTED_MEDIA_TYPE`.
+```json
+{"error": {"code": "FILE_TOO_LARGE", "message": "사진은 15MB 까지 올릴 수 있어요.", "detail": {"maxBytes": 15728640}}}
+```
+```json
+{"error": {"code": "IMAGE_TOO_LARGE", "message": "사진의 가로·세로는 8000픽셀까지 올릴 수 있어요.", "detail": {"maxPixels": 8000}}}
+```
+
+### 2.3 설문 저장 — `PUT /api/sessions/{sessionId}/survey`
+다시 보내면 덮어쓴다.
+```json
+{"widgets": ["todo", "dday", "calendar"], "style": "cute_3d", "mood": "bright", "comment": "두 장을 겹쳐 하트 모양 캐릭터로"}
+```
+| 필드 | 값 |
+|---|---|
+| `widgets` | `todo` \| `dday` \| `calendar` 중 1개 이상 |
+| `style` | `cute_3d` \| `watercolor` \| `flat_minimal` \| `pixel` \| `custom` |
+| `styleText` | `style` 이 `custom` 일 때만 필수: 사용자가 [기타] 에 적은 스타일, 1~30자, 줄바꿈 없음. 아니면 `null` 또는 생략 |
+| `mood` | `bright` \| `calm` \| `lively` \| `cozy` \| `custom`. 자유 문자열은 `custom` + `moodText` 로만 받는다(안전 검사를 거치게) |
+| `moodText` | `mood` 가 `custom` 일 때만 필수: [기타] 에 적은 분위기, 1~30자, 줄바꿈 없음. 아니면 `null` 또는 생략 |
+| `comment` | 자유 코멘트, 300자 이하 [제안], 비어도 됨 |
+
+[기타] 글의 규칙: 서버는 NFKC 정규화 + 앞뒤 공백 제거 뒤 검사한다. 길이 30 은 유니코드 코드 포인트 수다. 줄바꿈·줄/문단 구분자·제어 문자·서식 문자(방향 뒤집기, 폭 없는 공백 등)가 있으면 400. 프롬프트에 넣을 때는 따옴표류를 지우고 큰따옴표로 감싼다.
+
+[기타] 입력(2026-12-20 사용자 결정): 앱의 스타일·분위기 칩 끝에 [기타] 가 있고, 누르면 작은 입력 칸이 열린다. 적은 내용이 그 항목의 값을 대체해 고정 칩과 똑같이 Brief 에 들어간다. `custom` 이 아닌데 `styleText`·`moodText` 가 오면 무시한다(저장하지 않는다).
+
+안전 검사: `comment`·`styleText`·`moodText` 는 모두 사용자가 직접 적은 글이라 **같은 경로**(코멘트 분류기)를 거친다. 하나라도 거부되면 저장하지 않고 `422 SAFETY_REJECTED`, `detail.reason` 과 함께 `detail.field`(`comment` | `styleText` | `moodText`)를 준다. 분류기가 꺼져 있으면(가짜 구현) 모두 통과한다.
+
+→ `200` 저장된 설문 그대로(`styleText`·`moodText` 포함). 오류: `400`(`detail.field`), `401`, `404`, `422 SAFETY_REJECTED`.
+```json
+{"error": {"code": "INVALID_REQUEST", "message": "스타일 값을 확인해 주세요.", "detail": {"field": "style"}}}
+```
+```json
+{"widgets": ["todo"], "style": "custom", "styleText": "크레파스 낙서", "mood": "custom", "moodText": "비 오는 오후", "comment": ""}
+```
+```json
+{"error": {"code": "SAFETY_REJECTED", "message": "이 내용으로는 만들 수 없어요.", "detail": {"reason": "franchise_ip", "field": "styleText"}}}
+```
+
+### 2.4 라운드 시작 — `POST /api/sessions/{sessionId}/rounds`
+헤더 `Idempotency-Key`. 본문:
+```json
+{"photoId": "pho_01"}
+```
+→ `202`
+```json
+{"roundId": "rnd_01", "status": "PENDING", "quota": {"roundsUsed": 0, "roundsMax": 2, "roundsLeft": 2, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
+```
+오류: `400`, `401`, `404`, `409 INVALID_STATE`(설문 없음), `409 JOB_IN_PROGRESS`, `409 QUOTA_EXCEEDED`, `429 DAILY_LIMIT_REACHED`.
+```json
+{"error": {"code": "QUOTA_EXCEEDED", "message": "다시 뽑기 횟수를 모두 썼어요.", "detail": {"kind": "round"}}}
+```
+
+### 2.5 라운드 조회 — `GET /api/rounds/{roundId}`
+→ `200`. 진행 중:
+```
+
+### 2.12 이미지 받기 — `GET /api/assets/{assetId}.png`
+→ `200 image/png`(알파 채널 있는 PNG). 업로드한 원본 사진은 이 주소로 내려주지 않는다. 오류: `404`(JSON 오류 형식).
+
+### 2.13 구현에서 정한 규칙 (서버 A, 2026-12-20)
+- **멱등 재요청**: 같은 `Idempotency-Key` 로 다시 오면 처음의 `roundId`/`editId` 와 `status: "PENDING"` 을 그대로 주고, `quota` 만 현재 값이다. 진행 상태는 조회 주소로 본다. 키는 라운드는 세션 안에서, 수정은 캐릭터 안에서 유일하고 100자 이하.
+- **라운드가 `FAILED`·`REJECTED` 로 끝나면** `candidates` 는 `[]` 다(시간 초과로 닫힌 경우 먼저 끝난 후보가 있어도).
+- **후보 선택**은 라운드가 끝난(`SUCCEEDED`) 뒤에만 된다. 진행 중 라운드의 먼저 끝난 후보를 고르면 `409 INVALID_STATE`.
+- **`JOB_IN_PROGRESS`** 는 세션 단위로 같은 종류끼리만: 라운드끼리, 수정끼리. 라운드와 수정은 서로 막지 않는다. 둘 다 돌면 세션 조회의 `activeJob` 은 라운드.
+- **수정 시작 검사 순서**: 캐릭터 404 → 키 400 → 같은 키 재요청 → 본문 400 → 기준 버전 404 → 안전 422 → 진행 중 409 → 횟수 409 → 하루 상한 429. 라운드 시작도 맨 끝이 하루 상한 429 다. 접근 코드(401)는 이 모든 검사보다 먼저다(단, 본문 JSON 이 깨졌으면 그 400 이 먼저 난다 — 요청 해석이 메서드 보안보다 앞서기 때문). 헤더 값에 비ASCII 같은 거부 문자가 있으면 400 `INVALID_REQUEST`, 접근 코드 헤더에 있으면 코드가 없는 것으로 보고 401.
+- **하루 상한**: 공급자 호출(생성·편집, 재시도·실패 포함)을 서울 날짜별로 세어 DB 에 둔다. 작업 도중 상한에 닿으면 그 호출은 공급자에 나가지 않고 실패로 처리한다(라운드는 성공 장수로 판정).
+- **재시도**는 라운드의 장당 1회뿐이다. 수정은 재시도하지 않는다.
+- **시간 초과**는 작업을 `FAILED` 로 닫지만 이미 나간 공급자 호출을 끊지는 않는다. 늦게 온 결과는 버린다.
+
+## 3. 앱이 지켜야 하는 것
+- 횟수·차감을 스스로 판정하지 않는다. 버튼을 끄는 기준도 `quota.*Left` 다.

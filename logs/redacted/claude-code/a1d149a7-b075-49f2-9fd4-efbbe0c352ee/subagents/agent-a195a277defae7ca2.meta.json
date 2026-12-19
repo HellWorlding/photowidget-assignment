@@ -1,0 +1,1 @@
+{"agentType":"reviewer","isBuiltIn":false,"launchedOnNamedModel":true,"description":"서버 A 검토 (차단·중요만)","toolUseId":"toolu_01PyCkL6or6C7Rpi1rTwzxFo","spawnDepth":1,"requestShape":"background","requestNonInteractive":true,"model":"opus","pickedEffortModel":"claude-opus-5-5","finished":true}

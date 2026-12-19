@@ -1,0 +1,655 @@
+     1	diff --git a/deploy/Caddyfile b/deploy/Caddyfile
+     2	new file mode 100644
+     3	index 0000000..f1f1d3f
+     4	--- /dev/null
+     5	+++ b/deploy/Caddyfile
+     6	@@ -0,0 +1,8 @@
+     7	+# __HOST__ 는 deploy.sh 가 고정 IP 로 만든 <ip-대시>.sslip.io 로 바꿔 올린다.
+     8	+# 접속 로그(access log)를 켜지 않는다: Caddy 는 기본이 꺼짐이라 쿼리·헤더(접근 코드 포함)가 남지 않는다.
+     9	+__HOST__ {
+    10	+	request_body {
+    11	+		max_size 16MB
+    12	+	}
+    13	+	reverse_proxy localhost:8080
+    14	+}
+    15	diff --git a/deploy/README.md b/deploy/README.md
+    16	new file mode 100644
+    17	index 0000000..42d4cca
+    18	--- /dev/null
+    19	+++ b/deploy/README.md
+    20	@@ -0,0 +1,62 @@
+    21	+# 배포 (AWS Lightsail 1대, Docker 없음)
+    22	+
+    23	+구성: Ubuntu 24.04 LTS 1대 + systemd(앱) + Caddy(자동 HTTPS, 리버스 프록시). 데이터(H2 파일·사진·생성 이미지)는 서버의 `/var/lib/photowidget` 에 남는다.
+    24	+주소는 고정 IP 로 만든 `https://<IP를-대시로>.sslip.io`(예: `https://3-35-1-2.sslip.io`) 이다. 도메인을 사지 않아도 된다.
+    25	+
+    26	+선택한 사양(`aws lightsail get-blueprints`·`get-bundles --region ap-northeast-2` 로 확인한 값):
+    27	+- 블루프린트 `ubuntu_24_04`(Ubuntu 24.04 LTS)
+    28	+- 번들 `small_3_0`: RAM 2GB, vCPU 2, SSD 60GB, 전송 3TB, **월 12달러**(공개 IPv4 포함). `-Xmx1g` 로 돌린다. 더 싼 `micro_3_0`(RAM 1GB, 월 7달러)도 있지만 Spring Boot + Caddy 에 여유가 없다.
+    29	+- 고정 IP 는 인스턴스에 붙어 있는 동안 무료. 하루 약 0.4달러(서버 비용)이고, 키(OpenAI·Anthropic) 사용 한도는 별도로 `set-secrets.sh` 의 하루 호출 상한이 막는다.
+    30	+
+    31	+필요한 것: `aws` CLI(Lightsail 권한이 있는 프로필 로그인 완료), `ssh`·`scp`·`curl`, JDK 21(로컬 빌드). 아래 명령은 저장소 루트에서 실행한다.
+    32	+
+    33	+## 1. 처음 만들기
+    34	+```bash
+    35	+./deploy/create-instance.sh            # 이름을 바꾸려면 ./deploy/create-instance.sh 내이름
+    36	+```
+    37	+인스턴스, 고정 IP, 방화벽(22·80·443)을 만들고 첫 부팅 때 `user-data.sh` 가 Java·Caddy·systemd 유닛을 설치한다. 고정 IP 가 출력된다.
+    38	+
+    39	+SSH 키(Lightsail 기본 키)를 받아 둔다(한 번만):
+    40	+```bash
+    41	+aws lightsail download-default-key-pair --region ap-northeast-2 --query privateKeyBase64 --output text > ~/.ssh/lightsail-seoul.pem
+    42	+chmod 600 ~/.ssh/lightsail-seoul.pem
+    43	+```
+    44	+(출력이 `\n` 이 글자로 들어 있으면 `printf '%b' "$(cat ~/.ssh/lightsail-seoul.pem)" > ~/.ssh/lightsail-seoul.pem` 으로 풀어 준다. 이 파일은 커밋하지 않는다.)
+    45	+
+    46	+## 2. 비밀값 넣기
+    47	+```bash
+    48	+./deploy/set-secrets.sh ~/.ssh/lightsail-seoul.pem
+    49	+```
+    50	+`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, 접근 코드, 하루 이미지·LLM 호출 상한을 차례로 묻는다(입력은 화면에 보이지 않는다). 값은 ssh 표준입력으로만 가서 서버의 `/etc/photowidget/env`(root 소유, 권한 600)에 저장된다. 접근 코드를 비우면 무작위 값을 만들어 **지금 화면에만 한 번** 보여 주니 적어 둔다. 키를 비워 두면 그 공급자는 가짜(fake)로 돈다. 이 단계는 `deploy.sh` 뒤에 해도 된다(서비스를 재시작한다). 파일을 통째로 다시 쓰므로 바꿀 때는 모든 항목을 다시 넣는다.
+    51	+
+    52	+## 3. 배포
+    53	+```bash
+    54	+./deploy/deploy.sh ~/.ssh/lightsail-seoul.pem
+    55	+```
+    56	+`./gradlew bootJar` → 서버 첫 설치 완료 대기 → jar 와 Caddyfile 업로드 → 서비스 재시작 → `/api/health` 가 200 이 될 때까지 대기 → 공개 주소 출력. 코드를 바꾼 뒤 다시 배포할 때도 같은 명령이다.
+    57	+
+    58	+## 4. 확인
+    59	+```bash
+    60	+curl -s https://<IP-대시>.sslip.io/api/health          # {"ok":true}
+    61	+ssh -i ~/.ssh/lightsail-seoul.pem ubuntu@<IP> 'sudo journalctl -u photowidget -n 50 --no-pager'
+    62	+```
+    63	+앱의 서버 주소를 `https://<IP-대시>.sslip.io` 로, 접근 코드를 2단계 값으로 설정한다(릴리스 빌드는 HTTPS 만 쓴다).
+    64	+
+    65	+업로드 원본 사진은 24시간 뒤 서버에서 지워진다(`app.retention.photo-hours`). 생성된 캐릭터 이미지와 DB 는 남는다. 백업은 이 MVP 에 없다.
+    66	+
+    67	+## 5. 지우기
+    68	+```bash
+    69	+./deploy/destroy.sh                    # 이름을 입력해 확인한 뒤 인스턴스와 고정 IP 삭제. 서버의 데이터도 사라진다
+    70	+```
+    71	+
+    72	+## 파일
+    73	+| 파일 | 하는 일 |
+    74	+|---|---|
+    75	+| `create-instance.sh` | 인스턴스·고정 IP·방화벽 생성 |
+    76	+| `user-data.sh` | 첫 부팅 설치(Java 21, Caddy, 사용자, 폴더, systemd) |
+    77	+| `Caddyfile` | HTTPS·프록시·업로드 16MB. 접속 로그를 켜지 않아 쿼리·헤더(접근 코드)가 남지 않는다 |
+    78	+| `deploy.sh` | 빌드·업로드·재시작·상태 확인 |
+    79	+| `set-secrets.sh` | 비밀값 입력(화면 비표시, 표준입력 전송) |
+    80	+| `destroy.sh` | 삭제 |
+    81	+
+    82	+서버 안 배치: jar `/opt/photowidget/server.jar`, 데이터 `/var/lib/photowidget`(700), 비밀값 `/etc/photowidget/env`(600), 유닛 `photowidget.service`, 로그 journald(상한 200MB).
+    83	diff --git a/deploy/create-instance.sh b/deploy/create-instance.sh
+    84	new file mode 100755
+    85	index 0000000..1af2f65
+    86	--- /dev/null
+    87	+++ b/deploy/create-instance.sh
+    88	@@ -0,0 +1,37 @@
+    89	+#!/usr/bin/env bash
+    90	+# Lightsail 인스턴스·고정 IP·방화벽을 만든다. 처음 한 번만 캡틴이 실행한다.
+    91	+# 사용: ./create-instance.sh [인스턴스이름]   (기본 photowidget-demo)
+    92	+set -euo pipefail
+    93	+
+    94	+NAME="${1:-photowidget-demo}"
+    95	+REGION="ap-northeast-2"
+    96	+ZONE="${REGION}a"
+    97	+BLUEPRINT="ubuntu_24_04"   # Ubuntu 24.04 LTS (get-blueprints 로 확인)
+    98	+BUNDLE="small_3_0"         # RAM 2GB, vCPU 2, SSD 60GB, 월 12달러 (get-bundles 로 확인)
+    99	+IP_NAME="${NAME}-ip"
+   100	+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+   101	+
+   102	+aws lightsail create-instances --region "$REGION" --instance-names "$NAME" \
+   103	+  --availability-zone "$ZONE" --blueprint-id "$BLUEPRINT" --bundle-id "$BUNDLE" \
+   104	+  --user-data "file://${HERE}/user-data.sh" >/dev/null
+   105	+echo "인스턴스 만드는 중: $NAME"
+   106	+
+   107	+state=""
+   108	+for _ in $(seq 1 60); do
+   109	+  state="$(aws lightsail get-instance-state --region "$REGION" --instance-name "$NAME" --query 'state.name' --output text 2>/dev/null || true)"
+   110	+  [ "$state" = "running" ] && break
+   111	+  sleep 5
+   112	+done
+   113	+[ "$state" = "running" ] || { echo "인스턴스가 5분 안에 running 이 되지 않았다. 콘솔에서 확인하라." >&2; exit 1; }
+   114	+
+   115	+aws lightsail allocate-static-ip --region "$REGION" --static-ip-name "$IP_NAME" >/dev/null
+   116	+aws lightsail attach-static-ip --region "$REGION" --static-ip-name "$IP_NAME" --instance-name "$NAME" >/dev/null
+   117	+
+   118	+# 포트 목록을 통째로 바꾼다: 22(SSH), 80(인증서 발급·리다이렉트), 443(HTTPS).
+   119	+aws lightsail put-instance-public-ports --region "$REGION" --instance-name "$NAME" \
+   120	+  --port-infos fromPort=22,toPort=22,protocol=tcp fromPort=80,toPort=80,protocol=tcp fromPort=443,toPort=443,protocol=tcp >/dev/null
+   121	+
+   122	+IP="$(aws lightsail get-static-ip --region "$REGION" --static-ip-name "$IP_NAME" --query 'staticIp.ipAddress' --output text)"
+   123	+echo "고정 IP: $IP"
+   124	+echo "공개 주소(배포 뒤): https://${IP//./-}.sslip.io"
+   125	+echo "다음: README 의 '배포' 단계(첫 부팅 설치에 몇 분 걸린다. deploy.sh 가 끝날 때까지 기다린다)."
+   126	diff --git a/deploy/deploy.sh b/deploy/deploy.sh
+   127	new file mode 100755
+   128	index 0000000..fea7e31
+   129	--- /dev/null
+   130	+++ b/deploy/deploy.sh
+   131	@@ -0,0 +1,43 @@
+   132	+#!/usr/bin/env bash
+   133	+# jar 를 빌드해 올리고 서비스를 재시작한다.
+   134	+# 사용: ./deploy.sh <SSH-키-경로> [인스턴스이름]   (이름 기본 photowidget-demo)
+   135	+set -euo pipefail
+   136	+
+   137	+KEY="${1:?사용: ./deploy.sh <SSH-키-경로> [인스턴스이름]}"
+   138	+NAME="${2:-photowidget-demo}"
+   139	+REGION="ap-northeast-2"
+   140	+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+   141	+SERVER_DIR="${HERE}/../server"
+   142	+
+   143	+IP="$(aws lightsail get-static-ip --region "$REGION" --static-ip-name "${NAME}-ip" --query 'staticIp.ipAddress' --output text)"
+   144	+HOST="${IP//./-}.sslip.io"
+   145	+SSH=(ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 "ubuntu@${IP}")
+   146	+SCP=(scp -i "$KEY" -o StrictHostKeyChecking=accept-new)
+   147	+
+   148	+echo "빌드 중"
+   149	+(cd "$SERVER_DIR" && ./gradlew bootJar -q)
+   150	+JAR="$(find "$SERVER_DIR/build/libs" -name 'server-*.jar' ! -name '*-plain.jar' | head -n 1)"
+   151	+[ -f "$JAR" ] || { echo "jar 를 찾지 못했다" >&2; exit 1; }
+   152	+
+   153	+echo "서버 첫 설치가 끝나길 기다리는 중(처음 한 번 몇 분)"
+   154	+for _ in $(seq 1 60); do
+   155	+  if "${SSH[@]}" 'test -f /var/lib/photowidget-provisioned' 2>/dev/null; then break; fi
+   156	+  sleep 10
+   157	+done
+   158	+"${SSH[@]}" 'test -f /var/lib/photowidget-provisioned' || { echo "설치가 10분 안에 끝나지 않았다" >&2; exit 1; }
+   159	+
+   160	+echo "올리는 중"
+   161	+"${SCP[@]}" "$JAR" "ubuntu@${IP}:/tmp/server.jar"
+   162	+sed "s/__HOST__/${HOST}/" "${HERE}/Caddyfile" | "${SSH[@]}" 'sudo tee /etc/caddy/Caddyfile >/dev/null'
+   163	+"${SSH[@]}" 'sudo chown root:root /tmp/server.jar && sudo chmod 644 /tmp/server.jar && sudo mv /tmp/server.jar /opt/photowidget/server.jar && sudo systemctl restart photowidget && (sudo systemctl reload caddy || sudo systemctl restart caddy)'
+   164	+
+   165	+echo "상태 확인 대기 중(인증서 발급에 1분쯤 걸릴 수 있다)"
+   166	+for _ in $(seq 1 60); do
+   167	+  if [ "$(curl -s -o /dev/null -w '%{http_code}' "https://${HOST}/api/health" || true)" = "200" ]; then
+   168	+    echo "공개 주소: https://${HOST}"
+   169	+    exit 0
+   170	+  fi
+   171	+  sleep 5
+   172	+done
+   173	+echo "5분 안에 /api/health 가 200 이 되지 않았다. 'ssh ... journalctl -u photowidget -n 100' 로 확인하라." >&2
+   174	+exit 1
+   175	diff --git a/deploy/destroy.sh b/deploy/destroy.sh
+   176	new file mode 100755
+   177	index 0000000..5841ac9
+   178	--- /dev/null
+   179	+++ b/deploy/destroy.sh
+   180	@@ -0,0 +1,15 @@
+   181	+#!/usr/bin/env bash
+   182	+# 인스턴스와 고정 IP 를 지운다(데이터·사진·DB 도 함께 사라진다). 캡틴이 직접 실행한다.
+   183	+# 사용: ./destroy.sh [인스턴스이름]
+   184	+set -euo pipefail
+   185	+
+   186	+NAME="${1:-photowidget-demo}"
+   187	+REGION="ap-northeast-2"
+   188	+
+   189	+echo "지울 것: 인스턴스 '$NAME' 과 고정 IP '${NAME}-ip' (서버의 DB·사진·생성 이미지가 모두 사라진다)"
+   190	+read -r -p "계속하려면 인스턴스 이름을 그대로 입력: " answer
+   191	+[ "$answer" = "$NAME" ] || { echo "취소했다."; exit 1; }
+   192	+
+   193	+aws lightsail release-static-ip --region "$REGION" --static-ip-name "${NAME}-ip"
+   194	+aws lightsail delete-instance --region "$REGION" --instance-name "$NAME"
+   195	+echo "지웠다. 콘솔에서 남은 자원이 없는지 확인하라."
+   196	diff --git a/deploy/set-secrets.sh b/deploy/set-secrets.sh
+   197	new file mode 100755
+   198	index 0000000..e549fdc
+   199	--- /dev/null
+   200	+++ b/deploy/set-secrets.sh
+   201	@@ -0,0 +1,50 @@
+   202	+#!/usr/bin/env bash
+   203	+# 캡틴이 직접 실행한다. 키·접근 코드를 화면에 보이지 않게 받아 서버의 /etc/photowidget/env 를 통째로 다시 쓰고 재시작한다.
+   204	+# 값은 명령 인자·셸 기록·파일에 남기지 않고 ssh 의 표준입력으로만 보낸다. (이 파일에 값을 적지 않는다)
+   205	+# 사용: ./set-secrets.sh <SSH-키-경로> [인스턴스이름]
+   206	+set -euo pipefail
+   207	+
+   208	+KEY="${1:?사용: ./set-secrets.sh <SSH-키-경로> [인스턴스이름]}"
+   209	+NAME="${2:-photowidget-demo}"
+   210	+REGION="ap-northeast-2"
+   211	+
+   212	+ask() { # 변수이름 안내 → 변수에 저장(화면에 에코 없음)
+   213	+  local v
+   214	+  read -r -s -p "$2: " v; echo >&2
+   215	+  case "$v" in *$'\r'*) echo "줄바꿈이 들어 있다" >&2; exit 1;; esac
+   216	+  printf -v "$1" '%s' "$v"
+   217	+}
+   218	+
+   219	+ask OPENAI_API_KEY "OPENAI_API_KEY (비우면 이미지는 가짜 공급자)"
+   220	+ask ANTHROPIC_API_KEY "ANTHROPIC_API_KEY (비우면 브리프·분류는 가짜 공급자)"
+   221	+ask ACCESS_CODE "데모 접근 코드 (비우면 무작위로 만든다)"
+   222	+ask DAILY_IMAGE "하루 이미지 호출 상한 (비우면 60)"
+   223	+ask DAILY_LLM "하루 LLM 호출 상한 (비우면 300)"
+   224	+
+   225	+if [ -z "$ACCESS_CODE" ]; then
+   226	+  ACCESS_CODE="$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24)"
+   227	+  echo "만든 접근 코드(지금 한 번만 보인다. 앱에 입력할 값): $ACCESS_CODE" >&2
+   228	+fi
+   229	+: "${DAILY_IMAGE:=60}"
+   230	+: "${DAILY_LLM:=300}"
+   231	+case "$DAILY_IMAGE$DAILY_LLM" in *[!0-9]*) echo "상한은 숫자여야 한다" >&2; exit 1;; esac
+   232	+
+   233	+IP="$(aws lightsail get-static-ip --region "$REGION" --static-ip-name "${NAME}-ip" --query 'staticIp.ipAddress' --output text)"
+   234	+
+   235	+{
+   236	+  printf 'APP_SECURITY_ACCESS_CODE=%s\n' "$ACCESS_CODE"
+   237	+  printf 'APP_LIMITS_DAILY_IMAGE_CALLS=%s\n' "$DAILY_IMAGE"
+   238	+  printf 'APP_LIMITS_DAILY_LLM_CALLS=%s\n' "$DAILY_LLM"
+   239	+  if [ -n "$OPENAI_API_KEY" ]; then
+   240	+    printf 'OPENAI_API_KEY=%s\n' "$OPENAI_API_KEY"
+   241	+    printf 'APP_PROVIDERS_IMAGE=real\n'
+   242	+  fi
+   243	+  if [ -n "$ANTHROPIC_API_KEY" ]; then
+   244	+    printf 'ANTHROPIC_API_KEY=%s\n' "$ANTHROPIC_API_KEY"
+   245	+    printf 'APP_PROVIDERS_BRIEF=real\n'
+   246	+    printf 'APP_PROVIDERS_CLASSIFIER=real\n'
+   247	+  fi
+   248	+} | ssh -i "$KEY" -o StrictHostKeyChecking=accept-new "ubuntu@${IP}" \
+   249	+  'sudo sh -c "umask 077; cat > /etc/photowidget/env" && sudo chmod 600 /etc/photowidget/env && sudo systemctl restart photowidget'
+   250	+
+   251	+echo "저장하고 재시작했다. 확인: curl -s https://${IP//./-}.sslip.io/api/health"
+   252	diff --git a/deploy/user-data.sh b/deploy/user-data.sh
+   253	new file mode 100755
+   254	index 0000000..224f5fc
+   255	--- /dev/null
+   256	+++ b/deploy/user-data.sh
+   257	@@ -0,0 +1,59 @@
+   258	+#!/usr/bin/env bash
+   259	+# Lightsail 시작 스크립트(첫 부팅에 root 로 한 번 실행). Ubuntu 24.04.
+   260	+# 설치: OpenJDK 21 JRE, Caddy. 만듦: photowidget 사용자, 폴더, systemd 유닛.
+   261	+set -euo pipefail
+   262	+export DEBIAN_FRONTEND=noninteractive
+   263	+
+   264	+apt-get update -y
+   265	+apt-get install -y openjdk-21-jre-headless debian-keyring debian-archive-keyring apt-transport-https curl gpg
+   266	+
+   267	+# Caddy 공식 저장소
+   268	+curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+   269	+curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' > /etc/apt/sources.list.d/caddy-stable.list
+   270	+apt-get update -y
+   271	+apt-get install -y caddy
+   272	+
+   273	+id photowidget >/dev/null 2>&1 || useradd --system --home-dir /var/lib/photowidget --shell /usr/sbin/nologin photowidget
+   274	+
+   275	+install -d -o root -m 755 /opt/photowidget
+   276	+install -d -o photowidget -g photowidget -m 700 /var/lib/photowidget
+   277	+install -d -o root -g root -m 700 /etc/photowidget
+   278	+# 비밀값 파일: 처음엔 비어 있다. deploy/set-secrets.sh 가 채운다.
+   279	+install -o root -g root -m 600 /dev/null /etc/photowidget/env
+   280	+
+   281	+# 힙: RAM 2GB 에서 1GB. (RAM 이 더 작은 번들로 바꾸면 -Xmx 를 줄인다)
+   282	+cat > /etc/systemd/system/photowidget.service <<'UNIT'
+   283	+[Unit]
+   284	+Description=PhotoWidget server
+   285	+After=network-online.target
+   286	+Wants=network-online.target
+   287	+
+   288	+[Service]
+   289	+User=photowidget
+   290	+Group=photowidget
+   291	+WorkingDirectory=/var/lib/photowidget
+   292	+EnvironmentFile=/etc/photowidget/env
+   293	+ExecStart=/usr/bin/java -Xmx1g -jar /opt/photowidget/server.jar --app.data-dir=/var/lib/photowidget --server.address=127.0.0.1 --server.port=8080
+   294	+Restart=on-failure
+   295	+RestartSec=5
+   296	+NoNewPrivileges=true
+   297	+ProtectSystem=strict
+   298	+ReadWritePaths=/var/lib/photowidget
+   299	+PrivateTmp=true
+   300	+# 로그는 journald (journalctl -u photowidget)
+   301	+StandardOutput=journal
+   302	+StandardError=journal
+   303	+
+   304	+[Install]
+   305	+WantedBy=multi-user.target
+   306	+UNIT
+   307	+
+   308	+systemctl daemon-reload
+   309	+systemctl enable photowidget   # jar 가 올라오기 전이므로 시작은 deploy.sh 가 한다
+   310	+systemctl enable caddy
+   311	+# 로그가 디스크를 채우지 않게 journald 상한
+   312	+mkdir -p /etc/systemd/journald.conf.d
+   313	+printf '[Journal]\nSystemMaxUse=200M\n' > /etc/systemd/journald.conf.d/photowidget.conf
+   314	+systemctl restart systemd-journald
+   315	+
+   316	+touch /var/lib/photowidget-provisioned
+   317	diff --git a/docs/api-contract.md b/docs/api-contract.md
+   318	index 588e132..053a0b8 100644
+   319	--- a/docs/api-contract.md
+   320	+++ b/docs/api-contract.md
+   321	@@ -93,6 +93,8 @@
+   322	 ```
+   323	 오류: `400`(consent), `404`, `413`, `415`, `422 IMAGE_TOO_LARGE`, `422 PERSON_NOT_SUPPORTED`.
+   324	 
+   325	+원본 사진은 올린 뒤 24시간이 지나면 서버에서 지워진다(설정 `app.retention.photo-hours`). 생성된 캐릭터 이미지는 지우지 않는다.
+   326	+
+   327	 업로드 방어(2026-12-20 사용자 결정): ① 15MB 를 넘으면 본문을 다 받기 전에 멀티파트 단계에서 `413` ② 형식 판정 뒤 **전체 디코딩 없이 헤더만 읽어** 가로·세로를 구하고, 어느 한쪽이라도 8000픽셀을 넘으면 `422 IMAGE_TOO_LARGE`(`detail.maxPixels` = 8000). 헤더에서 크기를 읽지 못하면(잘렸거나 깨진 파일) `415 UNSUPPORTED_MEDIA_TYPE`.
+   328	 ```json
+   329	 {"error": {"code": "FILE_TOO_LARGE", "message": "사진은 15MB 까지 올릴 수 있어요.", "detail": {"maxBytes": 15728640}}}
+   330	@@ -141,7 +143,7 @@
+   331	 ```json
+   332	 {"roundId": "rnd_01", "status": "PENDING", "quota": {"roundsUsed": 0, "roundsMax": 2, "roundsLeft": 2, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
+   333	 ```
+   334	-오류: `400`, `401`, `404`, `409 INVALID_STATE`(설문 없음), `409 JOB_IN_PROGRESS`, `409 QUOTA_EXCEEDED`, `429 DAILY_LIMIT_REACHED`.
+   335	+오류: `400`, `401`, `404`, `409 INVALID_STATE`(설문 없음, 또는 사진이 만료돼 지워짐 — "사진이 만료됐어요. 다시 올려 주세요."), `409 JOB_IN_PROGRESS`, `409 QUOTA_EXCEEDED`, `429 DAILY_LIMIT_REACHED`.
+   336	 ```json
+   337	 {"error": {"code": "QUOTA_EXCEEDED", "message": "다시 뽑기 횟수를 모두 썼어요.", "detail": {"kind": "round"}}}
+   338	 ```
+   339	@@ -262,6 +264,9 @@
+   340	 - **재시도**는 라운드의 장당 1회뿐이다. 수정은 재시도하지 않는다.
+   341	 - **시간 초과**는 작업을 `FAILED` 로 닫지만 이미 나간 공급자 호출을 끊지는 않는다. 늦게 온 결과는 버린다.
+   342	 
+   343	+### 2.14 상태 확인 — `GET /api/health`
+   344	+인증 없음·비용 없음. → `200 {"ok": true}`. 버전·키·경로 등 다른 정보는 넣지 않는다.
+   345	+
+   346	 ## 3. 앱이 지켜야 하는 것
+   347	 - 횟수·차감을 스스로 판정하지 않는다. 버튼을 끄는 기준도 `quota.*Left` 다.
+   348	 - 조회 간격 2초. `FAILED`·`REJECTED` 면 멈추고 `error.message` 를 보여 준다.
+   349	diff --git a/server/src/main/kotlin/com/photowidget/server/ServerApplication.kt b/server/src/main/kotlin/com/photowidget/server/ServerApplication.kt
+   350	index 4b76c7a..55b394f 100644
+   351	--- a/server/src/main/kotlin/com/photowidget/server/ServerApplication.kt
+   352	+++ b/server/src/main/kotlin/com/photowidget/server/ServerApplication.kt
+   353	@@ -2,7 +2,9 @@ package com.photowidget.server
+   354	 
+   355	 import org.springframework.boot.autoconfigure.SpringBootApplication
+   356	 import org.springframework.boot.runApplication
+   357	+import org.springframework.scheduling.annotation.EnableScheduling
+   358	 
+   359	+@EnableScheduling
+   360	 @SpringBootApplication
+   361	 class ServerApplication
+   362	 
+   363	diff --git a/server/src/main/kotlin/com/photowidget/server/retention/PhotoRetention.kt b/server/src/main/kotlin/com/photowidget/server/retention/PhotoRetention.kt
+   364	new file mode 100644
+   365	index 0000000..2ee76a2
+   366	--- /dev/null
+   367	+++ b/server/src/main/kotlin/com/photowidget/server/retention/PhotoRetention.kt
+   368	@@ -0,0 +1,59 @@
+   369	+package com.photowidget.server.retention
+   370	+
+   371	+import com.photowidget.server.storage.FileStore
+   372	+import org.slf4j.LoggerFactory
+   373	+import org.springframework.beans.factory.annotation.Value
+   374	+import org.springframework.jdbc.core.simple.JdbcClient
+   375	+import org.springframework.scheduling.annotation.Scheduled
+   376	+import org.springframework.stereotype.Component
+   377	+import java.time.Clock
+   378	+import java.time.temporal.ChronoUnit
+   379	+
+   380	+/** 업로드 원본 사진의 삭제 표시(photos.deleted_at). 생성된 캐릭터 이미지(자산)는 다루지 않는다. */
+   381	+@Component
+   382	+class PhotoRetentionRepository(private val db: JdbcClient) {
+   383	+    /** [cutoff] 보다 먼저 올라왔고 아직 안 지운 사진 id. 시각은 같은 형식의 UTC 문자열이라 사전순이 시간순이다. */
+   384	+    fun expiredBefore(cutoff: String): List<String> =
+   385	+        db.sql("SELECT id FROM photos WHERE deleted_at IS NULL AND created_at < ?").param(cutoff)
+   386	+            .query(String::class.java).list().filterNotNull()
+   387	+
+   388	+    fun markDeleted(photoId: String, at: String) {
+   389	+        db.sql("UPDATE photos SET deleted_at = ? WHERE id = ?").params(at, photoId).update()
+   390	+    }
+   391	+
+   392	+    fun isDeleted(photoId: String): Boolean =
+   393	+        db.sql("SELECT COUNT(*) FROM photos WHERE id = ? AND deleted_at IS NOT NULL").param(photoId)
+   394	+            .query(Long::class.java).single() > 0
+   395	+}
+   396	+
+   397	+@Component
+   398	+class PhotoRetention(
+   399	+    private val repo: PhotoRetentionRepository,
+   400	+    private val files: FileStore,
+   401	+    private val clock: Clock,
+   402	+    @Value("\${app.retention.photo-hours:24}") private val photoHours: Long,
+   403	+) {
+   404	+    private val log = LoggerFactory.getLogger(javaClass)
+   405	+
+   406	+    /** [photoHours] 시간보다 오래된 원본 사진 파일을 지우고 표시한다. 지운 수를 돌려준다. */
+   407	+    fun sweep(): Int {
+   408	+        val now = clock.instant().truncatedTo(ChronoUnit.SECONDS)
+   409	+        var count = 0
+   410	+        for (id in repo.expiredBefore(now.minus(photoHours, ChronoUnit.HOURS).toString())) {
+   411	+            try {
+   412	+                files.deletePhoto(id)
+   413	+                repo.markDeleted(id, now.toString())
+   414	+                count++
+   415	+            } catch (e: Exception) {
+   416	+                log.warn("사진 삭제 실패: {}", e.javaClass.name)
+   417	+            }
+   418	+        }
+   419	+        if (count > 0) log.info("만료된 업로드 사진 {}장을 지웠다", count)
+   420	+        return count
+   421	+    }
+   422	+
+   423	+    @Scheduled(initialDelay = 60_000, fixedDelay = 3_600_000)
+   424	+    fun scheduled() {
+   425	+        try { sweep() } catch (e: Exception) { log.warn("사진 정리 실패: {}", e.javaClass.name) }
+   426	+    }
+   427	+}
+   428	diff --git a/server/src/main/kotlin/com/photowidget/server/round/RoundService.kt b/server/src/main/kotlin/com/photowidget/server/round/RoundService.kt
+   429	index 80d1fa2..20b1ad4 100644
+   430	--- a/server/src/main/kotlin/com/photowidget/server/round/RoundService.kt
+   431	+++ b/server/src/main/kotlin/com/photowidget/server/round/RoundService.kt
+   432	@@ -4,6 +4,7 @@ import com.photowidget.server.job.JobStatus
+   433	 import com.photowidget.server.quota.DailyImageLimit
+   434	 import com.photowidget.server.quota.QuotaPolicy
+   435	 import com.photowidget.server.quota.QuotaStore
+   436	+import com.photowidget.server.retention.PhotoRetentionRepository
+   437	 import com.photowidget.server.session.SessionRepository
+   438	 import com.photowidget.server.web.ApiException
+   439	 import org.springframework.stereotype.Service
+   440	@@ -30,6 +31,7 @@ class RoundService(
+   441	     private val daily: DailyImageLimit,
+   442	     private val runner: RoundRunner,
+   443	     private val clock: Clock,
+   444	+    private val retention: PhotoRetentionRepository,
+   445	     txManager: PlatformTransactionManager,
+   446	 ) {
+   447	     private val tx = TransactionTemplate(txManager)
+   448	@@ -46,6 +48,7 @@ class RoundService(
+   449	             val photoId = body.photoId?.takeIf { it.isNotBlank() } ?: throw ApiException.invalid("사진을 골라 주세요.", "photoId")
+   450	             sessions.findSurvey(sessionId) ?: throw ApiException.invalidState("먼저 설문을 저장해 주세요.")
+   451	             if (photoId !in sessions.photoIds(sessionId)) throw ApiException.notFound("사진을 찾을 수 없어요.")
+   452	+            if (retention.isDeleted(photoId)) throw ApiException.invalidState("사진이 만료됐어요. 다시 올려 주세요.")
+   453	             repo.activeRoundId(sessionId)?.let { throw ApiException.jobInProgress(it) }
+   454	             if (!QuotaPolicy.roundAllowed(quotas.of(sessionId).roundsUsed)) throw ApiException.quotaExceeded("round")
+   455	             if (daily.remaining() < QuotaPolicy.IMAGE_CALLS_PER_ROUND_MAX) throw ApiException.dailyLimitReached()
+   456	diff --git a/server/src/main/kotlin/com/photowidget/server/session/SessionService.kt b/server/src/main/kotlin/com/photowidget/server/session/SessionService.kt
+   457	index dc1ade3..b111725 100644
+   458	--- a/server/src/main/kotlin/com/photowidget/server/session/SessionService.kt
+   459	+++ b/server/src/main/kotlin/com/photowidget/server/session/SessionService.kt
+   460	@@ -11,7 +11,6 @@ import com.photowidget.server.web.ApiException
+   461	 import com.photowidget.server.web.MAX_PHOTO_BYTES
+   462	 import com.photowidget.server.web.MAX_PHOTO_PIXELS
+   463	 import org.springframework.stereotype.Service
+   464	-import java.time.Instant
+   465	 import java.time.temporal.ChronoUnit
+   466	 
+   467	 data class SessionView(
+   468	@@ -32,8 +31,9 @@ class SessionService(
+   469	     private val quotas: QuotaStore,
+   470	     private val rounds: RoundRepository,
+   471	     private val classifier: CommentClassifier,
+   472	+    private val clock: java.time.Clock,
+   473	 ) {
+   474	-    private fun now() = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString()
+   475	+    private fun now() = clock.instant().truncatedTo(ChronoUnit.SECONDS).toString()
+   476	 
+   477	     fun create(): SessionRecord =
+   478	         SessionRecord(repo.newId("ses"), now()).also(repo::insertSession)
+   479	diff --git a/server/src/main/kotlin/com/photowidget/server/storage/FileStore.kt b/server/src/main/kotlin/com/photowidget/server/storage/FileStore.kt
+   480	index a1ecc18..eceb0ff 100644
+   481	--- a/server/src/main/kotlin/com/photowidget/server/storage/FileStore.kt
+   482	+++ b/server/src/main/kotlin/com/photowidget/server/storage/FileStore.kt
+   483	@@ -38,6 +38,12 @@ class FileStore(props: AppProperties) {
+   484	         return null
+   485	     }
+   486	 
+   487	+    /** 올린 사진 파일을 지운다(형식을 모르므로 가능한 확장자를 모두). */
+   488	+    fun deletePhoto(photoId: String) {
+   489	+        if (!validId(photoId)) return
+   490	+        for (format in ImageFormat.entries) Files.deleteIfExists(photos.resolve("$photoId.${format.extension}"))
+   491	+    }
+   492	+
+   493	     /** 생성 이미지(자산)를 넣는다. 뒤 조각의 이미지 생성과 테스트가 쓴다. */
+   494	     fun putAsset(assetId: String, png: ByteArray) {
+   495	         require(validId(assetId))
+   496	diff --git a/server/src/main/kotlin/com/photowidget/server/web/HealthController.kt b/server/src/main/kotlin/com/photowidget/server/web/HealthController.kt
+   497	new file mode 100644
+   498	index 0000000..c6aaac0
+   499	--- /dev/null
+   500	+++ b/server/src/main/kotlin/com/photowidget/server/web/HealthController.kt
+   501	@@ -0,0 +1,11 @@
+   502	+package com.photowidget.server.web
+   503	+
+   504	+import org.springframework.web.bind.annotation.GetMapping
+   505	+import org.springframework.web.bind.annotation.RestController
+   506	+
+   507	+@RestController
+   508	+class HealthController {
+   509	+    /** 계약 2.14. 인증·비용·정보 노출 없음. */
+   510	+    @GetMapping("/api/health")
+   511	+    fun health(): Map<String, Boolean> = mapOf("ok" to true)
+   512	+}
+   513	diff --git a/server/src/main/resources/application.properties b/server/src/main/resources/application.properties
+   514	index 8f45efe..b12d01a 100644
+   515	--- a/server/src/main/resources/application.properties
+   516	+++ b/server/src/main/resources/application.properties
+   517	@@ -35,3 +35,6 @@ app.limits.daily-image-calls=60
+   518	 
+   519	 # 키는 환경변수 또는 server/.env(git 제외, KEY=VALUE 한 줄씩)에서 읽는다. 파일이 없으면 무시. 값을 로그에 남기지 않는다.
+   520	 spring.config.import=optional:file:.env[.properties]
+   521	+
+   522	+# 업로드 원본 사진을 이 시간(시간 단위)이 지나면 서버에서 지운다. 1시간마다 확인한다. 생성 이미지는 지우지 않는다.
+   523	+app.retention.photo-hours=24
+   524	diff --git a/server/src/main/resources/schema/06-photo-retention.sql b/server/src/main/resources/schema/06-photo-retention.sql
+   525	new file mode 100644
+   526	index 0000000..0e94d99
+   527	--- /dev/null
+   528	+++ b/server/src/main/resources/schema/06-photo-retention.sql
+   529	@@ -0,0 +1,2 @@
+   530	+-- 업로드 원본 사진을 지운 시각(없으면 아직 있음). 행은 남긴다.
+   531	+ALTER TABLE photos ADD COLUMN IF NOT EXISTS deleted_at VARCHAR(32);
+   532	diff --git a/server/src/test/kotlin/com/photowidget/server/retention/HealthTest.kt b/server/src/test/kotlin/com/photowidget/server/retention/HealthTest.kt
+   533	new file mode 100644
+   534	index 0000000..c916161
+   535	--- /dev/null
+   536	+++ b/server/src/test/kotlin/com/photowidget/server/retention/HealthTest.kt
+   537	@@ -0,0 +1,29 @@
+   538	+package com.photowidget.server.retention
+   539	+
+   540	+import org.junit.jupiter.api.Test
+   541	+import org.springframework.beans.factory.annotation.Autowired
+   542	+import org.springframework.boot.test.context.SpringBootTest
+   543	+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
+   544	+import org.springframework.test.context.DynamicPropertyRegistry
+   545	+import org.springframework.test.context.DynamicPropertySource
+   546	+import org.springframework.test.web.servlet.MockMvc
+   547	+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+   548	+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.content
+   549	+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+   550	+
+   551	+@SpringBootTest(properties = ["test.auto-access-code=false"])
+   552	+@AutoConfigureMockMvc
+   553	+class HealthTest(@Autowired val mvc: MockMvc) {
+   554	+    companion object {
+   555	+        val tmp = java.nio.file.Files.createTempDirectory("pw-health-test")
+   556	+
+   557	+        @JvmStatic
+   558	+        @DynamicPropertySource
+   559	+        fun props(r: DynamicPropertyRegistry) { r.add("app.data-dir") { tmp.toString() } }
+   560	+    }
+   561	+
+   562	+    @Test
+   563	+    fun `접근 코드 없이 200 과 ok 만`() {
+   564	+        mvc.perform(get("/api/health")).andExpect(status().isOk).andExpect(content().json("""{"ok":true}""", true))
+   565	+    }
+   566	+}
+   567	diff --git a/server/src/test/kotlin/com/photowidget/server/retention/PhotoRetentionTest.kt b/server/src/test/kotlin/com/photowidget/server/retention/PhotoRetentionTest.kt
+   568	new file mode 100644
+   569	index 0000000..7b88d89
+   570	--- /dev/null
+   571	+++ b/server/src/test/kotlin/com/photowidget/server/retention/PhotoRetentionTest.kt
+   572	@@ -0,0 +1,83 @@
+   573	+package com.photowidget.server.retention
+   574	+
+   575	+import com.jayway.jsonpath.JsonPath
+   576	+import com.photowidget.server.TestImages
+   577	+import com.photowidget.server.round.MutableClock
+   578	+import com.photowidget.server.round.RoundsTestConfig
+   579	+import com.photowidget.server.storage.FileStore
+   580	+import org.junit.jupiter.api.Assertions.assertEquals
+   581	+import org.junit.jupiter.api.Assertions.assertNotNull
+   582	+import org.junit.jupiter.api.Assertions.assertNull
+   583	+import org.junit.jupiter.api.Test
+   584	+import org.springframework.beans.factory.annotation.Autowired
+   585	+import org.springframework.boot.test.context.SpringBootTest
+   586	+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
+   587	+import org.springframework.context.annotation.Import
+   588	+import org.springframework.http.MediaType
+   589	+import org.springframework.mock.web.MockMultipartFile
+   590	+import org.springframework.test.context.DynamicPropertyRegistry
+   591	+import org.springframework.test.context.DynamicPropertySource
+   592	+import org.springframework.test.web.servlet.MockMvc
+   593	+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart
+   594	+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+   595	+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
+   596	+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
+   597	+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+   598	+import java.nio.file.Files
+   599	+import java.nio.file.Path
+   600	+import java.time.Instant
+   601	+
+   602	+@SpringBootTest
+   603	+@AutoConfigureMockMvc
+   604	+@Import(RoundsTestConfig::class)
+   605	+class PhotoRetentionTest(
+   606	+    @Autowired val mvc: MockMvc,
+   607	+    @Autowired val clock: MutableClock,
+   608	+    @Autowired val retention: PhotoRetention,
+   609	+    @Autowired val files: FileStore,
+   610	+) {
+   611	+    companion object {
+   612	+        val tmp: Path = Files.createTempDirectory("pw-retention-test")
+   613	+
+   614	+        @JvmStatic
+   615	+        @DynamicPropertySource
+   616	+        fun props(r: DynamicPropertyRegistry) {
+   617	+            r.add("app.data-dir") { tmp.toString() }
+   618	+        }
+   619	+    }
+   620	+
+   621	+    private val t0 = Instant.parse("2026-12-19T00:00:00Z")
+   622	+
+   623	+    private fun upload(sid: String): String = JsonPath.read(
+   624	+        mvc.perform(multipart("/api/sessions/$sid/photos").file(MockMultipartFile("file", "a.jpg", "image/jpeg", TestImages.jpeg(50, 40))).param("consent", "true"))
+   625	+            .andExpect(status().isCreated).andReturn().response.contentAsString, "$.photoId",
+   626	+    )
+   627	+
+   628	+    private fun session(): String = JsonPath.read(mvc.perform(post("/api/sessions")).andReturn().response.contentAsString, "$.sessionId")
+   629	+
+   630	+    @Test
+   631	+    fun `25시간 지난 사진은 지우고 23시간은 남기며 지워진 사진으로 라운드는 409`() {
+   632	+        clock.now = t0
+   633	+        val sid = session()
+   634	+        val old = upload(sid)
+   635	+        clock.now = t0.plusSeconds(2 * 3600)
+   636	+        val fresh = upload(sid)
+   637	+        mvc.perform(put("/api/sessions/$sid/survey").contentType(MediaType.APPLICATION_JSON)
+   638	+            .content("""{"widgets":["todo"],"style":"cute_3d","mood":"bright","comment":""}""")).andExpect(status().isOk)
+   639	+
+   640	+        clock.now = t0.plusSeconds(23 * 3600)
+   641	+        assertEquals(0, retention.sweep())
+   642	+        assertNotNull(files.readPhoto(old))
+   643	+
+   644	+        clock.now = t0.plusSeconds(25 * 3600)
+   645	+        assertEquals(1, retention.sweep())
+   646	+        assertNull(files.readPhoto(old))
+   647	+        assertNotNull(files.readPhoto(fresh))
+   648	+        assertEquals(0, retention.sweep())
+   649	+
+   650	+        mvc.perform(post("/api/sessions/$sid/rounds").header("Idempotency-Key", "k1").contentType(MediaType.APPLICATION_JSON)
+   651	+            .content("""{"photoId":"$old"}""")).andExpect(status().isConflict)
+   652	+            .andExpect(jsonPath("$.error.code").value("INVALID_STATE"))
+   653	+            .andExpect(jsonPath("$.error.message").value("사진이 만료됐어요. 다시 올려 주세요."))
+   654	+    }
+   655	+}

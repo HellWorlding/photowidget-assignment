@@ -31,8 +31,5 @@ assets/samples/perilla.jpeg
 # AI 대화 기록 원본은 가리기 전이라 올리지 않는다 (보존 방식은 Q-11)
 logs/raw/
 
-# 가린 사본은 제출용으로만 따로 낸다
-logs/redacted/
-
-# 제출용 묶음(문서 복사본). 저장소에는 원본만 둔다
-/submission/
+# 제출용 묶음은 올린다. 영상은 GitHub 파일 한도(100MB)를 넘어 따로 낸다
+/submission/video/

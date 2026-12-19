@@ -1,0 +1,2 @@
+- [조각 500줄은 기준](feedback-chunk-size-is-guideline.md) — 넘어도 승인 대기 없이 이유만 보고
+- [시간 추정 대신 바로 진행](feedback-no-time-estimates-gate.md) — 추정은 참고만, 단위로 나눠 바로 배정
