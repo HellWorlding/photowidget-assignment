@@ -6,6 +6,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 
+class StoredPhoto(val bytes: ByteArray, val format: ImageFormat)
+
 /**
  * 사진과 자산(PNG)을 `<data-dir>/photos`, `<data-dir>/assets` 에 둔다.
  * 파일 이름은 서버가 만든 id 뿐이고, id 는 허용 문자만 통과시켜 경로 탈출을 막는다.
@@ -24,6 +26,16 @@ class FileStore(props: AppProperties) {
     fun savePhoto(photoId: String, format: ImageFormat, bytes: ByteArray) {
         require(validId(photoId))
         write(photos.resolve("$photoId.${format.extension}"), bytes)
+    }
+
+    /** 올린 사진 바이트와 형식. 없거나 id 모양이 틀리면 null. 라운드가 공급자에 참조 사진을 넘길 때 쓴다. */
+    fun readPhoto(photoId: String): StoredPhoto? {
+        if (!validId(photoId)) return null
+        for (format in ImageFormat.entries) {
+            val file = photos.resolve("$photoId.${format.extension}")
+            if (Files.isRegularFile(file)) return StoredPhoto(Files.readAllBytes(file), format)
+        }
+        return null
     }
 
     /** 생성 이미지(자산)를 넣는다. 뒤 조각의 이미지 생성과 테스트가 쓴다. */

@@ -16,6 +16,23 @@ class ApiException(
 
         fun notFound(message: String) = ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND", message)
 
+        fun invalidState(message: String) = ApiException(HttpStatus.CONFLICT, "INVALID_STATE", message)
+
+        fun quotaExceeded(kind: String) = ApiException(
+            HttpStatus.CONFLICT, "QUOTA_EXCEEDED",
+            if (kind == "round") "다시 뽑기 횟수를 모두 썼어요." else "수정 횟수를 모두 썼어요.",
+            mapOf("kind" to kind),
+        )
+
+        fun jobInProgress(jobId: String) = ApiException(
+            HttpStatus.CONFLICT, "JOB_IN_PROGRESS", "아직 만들고 있어요. 끝나면 다시 시도해 주세요.", mapOf("jobId" to jobId),
+        )
+
+        fun safetyRejected(reason: String) = ApiException(
+            HttpStatus.UNPROCESSABLE_CONTENT, "SAFETY_REJECTED", "이 요청으로는 만들 수 없어요. 횟수는 줄지 않았어요.",
+            mapOf("reason" to reason),
+        )
+
         fun fileTooLarge() = ApiException(
             HttpStatus.CONTENT_TOO_LARGE, "FILE_TOO_LARGE", "사진은 10MB 까지 올릴 수 있어요.",
             mapOf("maxBytes" to MAX_PHOTO_BYTES),

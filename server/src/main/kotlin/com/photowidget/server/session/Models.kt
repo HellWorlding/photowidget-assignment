@@ -1,14 +1,18 @@
 package com.photowidget.server.session
 
-/** 계약 1.2. 이 조각은 차감을 하지 않으므로 항상 0 사용이다. 차감은 뒤 조각에서 서버가 계산한다. */
+import com.photowidget.server.quota.QuotaPolicy
+
+/** 계약 1.2. 수치의 원본은 quota/QuotaPolicy, 사용량은 세션 행(QuotaStore)이다. */
 data class Quota(
     val roundsUsed: Int, val roundsMax: Int, val roundsLeft: Int,
     val editsUsed: Int, val editsMax: Int, val editsLeft: Int,
 ) {
     companion object {
-        const val ROUNDS_MAX = 2
-        const val EDITS_MAX = 5
-        fun fresh() = Quota(0, ROUNDS_MAX, ROUNDS_MAX, 0, EDITS_MAX, EDITS_MAX)
+        const val ROUNDS_MAX = QuotaPolicy.ROUNDS_MAX
+        const val EDITS_MAX = QuotaPolicy.EDITS_MAX
+        fun of(roundsUsed: Int, editsUsed: Int) =
+            Quota(roundsUsed, ROUNDS_MAX, maxOf(ROUNDS_MAX - roundsUsed, 0), editsUsed, EDITS_MAX, maxOf(EDITS_MAX - editsUsed, 0))
+        fun fresh() = of(0, 0)
     }
 }
 

@@ -38,22 +38,24 @@ class FakeBriefGenerator : BriefGenerator {
 
 /**
  * 색만 다른 투명 PNG 를 돌려준다. 지연과 실패를 흉내 낼 수 있다.
- * [failure]: none | all(전부 실패) | first(부를 때마다 첫 시도만 실패 = 홀수 번째 호출 실패) | reject(전부 안전 거부)
+ * 지연은 프롬프트마다 다르게(기준 × 1.0 / 1.6 / 2.2) 줘서 후보가 한 장씩 끝나는 모습이 보이게 한다.
+ * [failure]: none | all(전부 실패) | first(같은 프롬프트의 첫 호출만 실패 — 재시도하면 성공) | reject(전부 안전 거부)
  */
 class FakeImageProvider(private val delayMs: Long = 0, private val failure: String = "none") : ImageProvider {
     private val calls = AtomicInteger()
+    private val seenPrompts = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     val callCount: Int get() = calls.get()
 
-    override fun generate(prompt: String, referencePhoto: ByteArray, referenceMime: String) = respond()
+    override fun generate(prompt: String, referencePhoto: ByteArray, referenceMime: String) = respond(prompt)
 
-    override fun edit(prompt: String, basePng: ByteArray) = respond()
+    override fun edit(prompt: String, basePng: ByteArray) = respond(prompt)
 
-    private fun respond(): ImageResult {
+    private fun respond(prompt: String): ImageResult {
         val n = calls.incrementAndGet()
-        if (delayMs > 0) Thread.sleep(delayMs)
+        if (delayMs > 0) Thread.sleep((delayMs * (1.0 + 0.6 * Math.floorMod(prompt.hashCode(), 3))).toLong())
         return when (failure) {
             "all" -> ImageResult.Failed("fake failure")
-            "first" -> if (n % 2 == 1) ImageResult.Failed("fake failure") else ImageResult.Success(png(n))
+            "first" -> if (seenPrompts.add(prompt)) ImageResult.Failed("fake failure") else ImageResult.Success(png(n))
             "reject" -> ImageResult.Rejected()
             else -> ImageResult.Success(png(n))
         }
