@@ -30,3 +30,6 @@ assets/samples/perilla.jpeg
 
 # AI 대화 기록 원본은 가리기 전이라 올리지 않는다 (보존 방식은 Q-11)
 logs/raw/
+
+# 가린 사본은 제출용으로만 따로 낸다
+logs/redacted/
