@@ -14,7 +14,6 @@ import com.photowidget.server.web.MAX_PHOTO_BYTES
 import com.photowidget.server.web.MAX_PHOTO_PIXELS
 import org.springframework.stereotype.Service
 import tools.jackson.databind.json.JsonMapper
-import java.time.Instant
 import java.time.temporal.ChronoUnit
 
 data class PhotoUploaded(val photoId: String, val analysis: PhotoAnalysis?)
@@ -38,10 +37,11 @@ class SessionService(
     private val rounds: RoundRepository,
     private val classifier: CommentClassifier,
     private val analyzer: PhotoAnalyzer,
+    private val clock: java.time.Clock,
 ) {
     private val json = JsonMapper.builder().build()
 
-    private fun now() = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString()
+    private fun now() = clock.instant().truncatedTo(ChronoUnit.SECONDS).toString()
 
     fun create(): SessionRecord =
         SessionRecord(repo.newId("ses"), now()).also(repo::insertSession)

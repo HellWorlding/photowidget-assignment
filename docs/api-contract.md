@@ -68,7 +68,7 @@
 |---|---|---|
 | `PENDING`, `RUNNING` | 진행 중 | 계속 조회 |
 | `SUCCEEDED` | 끝남(라운드는 1장 이상 성공) | 결과 표시 |
-| `FAILED` | 공급자 실패 또는 시간 초과(90초 [제안]) | `error` 표시, 다시 시도 가능(차감 없음) |
+| `FAILED` | 공급자 실패 또는 시간 초과(170초 [제안] — 이미지 응답 80초 × 재시도 포함) | `error` 표시, 다시 시도 가능(차감 없음) |
 | `REJECTED` | 안전 거부 | `error` 표시(차감 없음) |
 | `CANCELLED` | 취소됨 [예약] | — |
 
@@ -99,6 +99,8 @@
 ```json
 {"error": {"code": "PERSON_NOT_SUPPORTED", "message": "사람이 찍힌 사진은 아직 캐릭터로 만들 수 없어요. 사물·식물·반려동물 사진을 올려 주세요."}}
 ```
+
+원본 사진은 올린 뒤 24시간이 지나면 서버에서 지워진다(설정 `app.retention.photo-hours`). 생성된 캐릭터 이미지는 지우지 않는다.
 
 업로드 방어(2026-12-20 사용자 결정): ① 15MB 를 넘으면 본문을 다 받기 전에 멀티파트 단계에서 `413` ② 형식 판정 뒤 **전체 디코딩 없이 헤더만 읽어** 가로·세로를 구하고, 어느 한쪽이라도 8000픽셀을 넘으면 `422 IMAGE_TOO_LARGE`(`detail.maxPixels` = 8000). 헤더에서 크기를 읽지 못하면(잘렸거나 깨진 파일) `415 UNSUPPORTED_MEDIA_TYPE`.
 ```json
@@ -148,7 +150,7 @@
 ```json
 {"roundId": "rnd_01", "status": "PENDING", "quota": {"roundsUsed": 0, "roundsMax": 2, "roundsLeft": 2, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
 ```
-오류: `400`, `401`, `404`, `409 INVALID_STATE`(설문 없음), `409 JOB_IN_PROGRESS`, `409 QUOTA_EXCEEDED`, `429 DAILY_LIMIT_REACHED`.
+오류: `400`, `401`, `404`, `409 INVALID_STATE`(설문 없음, 또는 사진이 만료돼 지워짐 — "사진이 만료됐어요. 다시 올려 주세요."), `409 JOB_IN_PROGRESS`, `409 QUOTA_EXCEEDED`, `429 DAILY_LIMIT_REACHED`.
 ```json
 {"error": {"code": "QUOTA_EXCEEDED", "message": "다시 뽑기 횟수를 모두 썼어요.", "detail": {"kind": "round"}}}
 ```
@@ -269,6 +271,9 @@
 - **재시도**는 라운드의 장당 1회뿐이다. 수정은 재시도하지 않는다.
 - **시간 초과**는 작업을 `FAILED` 로 닫지만 이미 나간 공급자 호출을 끊지는 않는다. 늦게 온 결과는 버린다.
 
+### 2.14 상태 확인 — `GET /api/health`
+인증 없음·비용 없음. → `200 {"ok": true}`. 버전·키·경로 등 다른 정보는 넣지 않는다.
+
 ## 3. 앱이 지켜야 하는 것
 - 횟수·차감을 스스로 판정하지 않는다. 버튼을 끄는 기준도 `quota.*Left` 다.
 - 조회 간격 2초. `FAILED`·`REJECTED` 면 멈추고 `error.message` 를 보여 준다.
@@ -277,7 +282,7 @@
 ## 4. 이 문서에서 아직 [제안]·[예약] 인 것
 | 항목 | 상태 | 언제 정해지나 |
 |---|---|---|
-| 작업 시간 초과 90초, "후보 3장 2분 안" | [제안] | 이미지 모델 스파이크 측정 뒤 |
+| 작업 시간 초과 170초(이미지 응답 80초 × 2), "후보 3장 2분 안" | [제안] | 첫 실호출(GPT Image) 측정 뒤 |
 | 세션당 이미지 호출 총수(재시도·실패 포함) 상한 | 없음 | 스파이크에서 실패 과금 여부 확인 뒤 |
 | `analysis`, `PERSON_NOT_SUPPORTED` | 구현됨(Claude 키가 있을 때만 켜진다. HEIC 는 분석하지 않는다) | — |
 | 설문·수정 코멘트의 `SAFETY_REJECTED`(분류기) | 구현됨(Claude 키가 있을 때만 켜진다). 공급자 거부(`reason: provider`)는 처음부터 있다 | — |

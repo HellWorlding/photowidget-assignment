@@ -77,6 +77,6 @@ object LlmKit {
     fun client(fake: FakeAnthropic, max: Int = 300, key: String = TEST_KEY, responseTimeoutSec: Long = 5, briefTimeoutSec: Long = 5): Triple<LlmClient, LlmSettings, DailyLlmLimit> {
         val s = settings(fake.baseUrl, responseTimeoutSec, briefTimeoutSec)
         val l = limit(max)
-        return Triple(LlmClient(s, ProviderKeys(key), l), s, l)
+        return Triple(LlmClient(s, ProviderKeys(key, ""), l), s, l)
     }
 }
