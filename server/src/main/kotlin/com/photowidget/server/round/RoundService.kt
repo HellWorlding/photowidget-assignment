@@ -4,6 +4,7 @@ import com.photowidget.server.job.JobStatus
 import com.photowidget.server.quota.DailyImageLimit
 import com.photowidget.server.quota.QuotaPolicy
 import com.photowidget.server.quota.QuotaStore
+import com.photowidget.server.retention.PhotoRetentionRepository
 import com.photowidget.server.session.SessionRepository
 import com.photowidget.server.web.ApiException
 import org.springframework.stereotype.Service
@@ -30,6 +31,7 @@ class RoundService(
     private val daily: DailyImageLimit,
     private val runner: RoundRunner,
     private val clock: Clock,
+    private val retention: PhotoRetentionRepository,
     txManager: PlatformTransactionManager,
 ) {
     private val tx = TransactionTemplate(txManager)
@@ -46,6 +48,7 @@ class RoundService(
             val photoId = body.photoId?.takeIf { it.isNotBlank() } ?: throw ApiException.invalid("사진을 골라 주세요.", "photoId")
             sessions.findSurvey(sessionId) ?: throw ApiException.invalidState("먼저 설문을 저장해 주세요.")
             if (photoId !in sessions.photoIds(sessionId)) throw ApiException.notFound("사진을 찾을 수 없어요.")
+            if (retention.isDeleted(photoId)) throw ApiException.invalidState("사진이 만료됐어요. 다시 올려 주세요.")
             repo.activeRoundId(sessionId)?.let { throw ApiException.jobInProgress(it) }
             if (!QuotaPolicy.roundAllowed(quotas.of(sessionId).roundsUsed)) throw ApiException.quotaExceeded("round")
             if (daily.remaining() < QuotaPolicy.IMAGE_CALLS_PER_ROUND_MAX) throw ApiException.dailyLimitReached()
