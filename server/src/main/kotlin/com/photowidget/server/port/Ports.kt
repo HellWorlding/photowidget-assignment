@@ -21,8 +21,8 @@ data class GeneratedBrief(
 
 data class BriefInput(val survey: Survey, val photo: ByteArray, val photoMime: String)
 
-/** 수정 지시를 편집 프롬프트로 바꾼 결과. [layoutOnly] 면 이미지를 만들지 않는다(계약 2.8). */
-data class EditPlan(val prompt: String, val layoutOnly: Boolean = false)
+/** 수정 지시를 편집 프롬프트로 바꾼 결과. [layoutOnly] 면 이미지를 만들지 않는다(계약 2.8). [rejected] 면 LLM 이 지시를 거부한 것이라 수정 작업을 SAFETY_REJECTED 로 끝낸다. */
+data class EditPlan(val prompt: String, val layoutOnly: Boolean = false, val rejected: Boolean = false)
 
 interface BriefGenerator {
     /** 예외를 던지지 않는다. LLM 이 실패하면 구현이 설문 기반 기본 Brief 로 대신한다. */

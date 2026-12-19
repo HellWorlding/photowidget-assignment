@@ -95,7 +95,8 @@
 - `subjectType` = `object` \| `pet` \| `plant` \| `other` (`person` 은 아래 거절이라 응답에 나오지 않는다). `dominantColors` 는 `#RRGGBB` 최대 4개(비어 있을 수 있다).
 - `suggested.style` 은 `cute_3d` \| `watercolor` \| `flat_minimal` \| `pixel`, `suggested.mood` 는 `bright` \| `calm` \| `lively` \| `cozy` 중 하나로 서버가 강제한다(`custom` 은 제안하지 않는다).
 - `containsPerson` 이 참이면 사진을 저장하지 않고 `422 PERSON_NOT_SUPPORTED` 를 준다(사용자 결정: 사람이 찍힌 사진은 받지 않는다). 따라서 응답의 값은 항상 `false`.
-오류: `400`(consent), `401`, `404`, `413`, `415`, `422 IMAGE_TOO_LARGE`, `422 PERSON_NOT_SUPPORTED`, `429 DAILY_LIMIT_REACHED`(분석 호출이 하루 상한에 걸림, 사진은 저장하지 않는다).
+- 분석 모델이 사진을 거부(refusal)하면 사진을 저장하지 않고 `422 SAFETY_REJECTED`(`detail.reason` = `provider`, "이 사진으로는 만들 수 없어요. 다른 사진을 올려 주세요.")를 준다. 실패·시간 초과는 위처럼 `analysis: null` 로 통과한다.
+오류: `400`(consent), `401`, `404`, `413`, `415`, `422 IMAGE_TOO_LARGE`, `422 PERSON_NOT_SUPPORTED`, `422 SAFETY_REJECTED`(provider), `429 DAILY_LIMIT_REACHED`(분석 호출이 하루 상한에 걸림, 사진은 저장하지 않는다).
 ```json
 {"error": {"code": "PERSON_NOT_SUPPORTED", "message": "사람이 찍힌 사진은 아직 캐릭터로 만들 수 없어요. 사물·식물·반려동물 사진을 올려 주세요."}}
 ```
@@ -205,6 +206,7 @@
 ```json
 {"error": {"code": "SAFETY_REJECTED", "message": "이 요청으로는 만들 수 없어요. 횟수는 줄지 않았어요.", "detail": {"reason": "franchise_ip"}}}
 ```
+수정 지시를 정제하던 Sonnet 이 거부(refusal)하면 수정 작업은 `status: REJECTED`, `error.code: SAFETY_REJECTED`(차감 없음)로 끝난다(2.8 로 조회). 실패(시간 초과·5xx·깨진 출력)는 지시 원문으로 대체한다.
 
 ### 2.8 수정 조회 — `GET /api/edits/{editId}`
 → `200`
@@ -292,5 +294,6 @@
 ### 2.14 Claude 연결 (서버 B, 2026-12-20)
 - 공급자 선택: `app.providers.brief|classifier|analysis` = `auto`(기본) \| `real` \| `fake`. `auto` 는 `ANTHROPIC_API_KEY` 가 있으면 진짜, 없으면 가짜(Brief 는 설문 기반 기본 Brief, 분류기는 항상 허용, 분석은 `analysis: null`). 시작 로그에 포트마다 `real`/`fake` 한 줄이 나간다.
 - Brief(Sonnet): 설문·코멘트·사진을 구조화 출력으로 Brief 로 만들고, 이미지 프롬프트는 코드 템플릿이 조립한다. 검증(preset·HEX·variations 3개)에 실패하면 1회 재요청, 그래도 안 되거나 호출이 막히면(시간 초과·거부·하루 상한) 기본 Brief 로 대체한다. 라운드에 저장되는 Brief JSON 의 `source` 는 `llm` 또는 `default`.
-- 사진은 비전 입력으로 최대 긴 변 1568px JPEG 로 줄여 보낸다. HEIC 는 비전 입력이 안 돼 사진 없이 Brief 를 만든다.
-- 수정 지시(Sonnet): `{editInstruction, keep, isLayoutOnly}` 구조로 정제한다. 실패하면 지시 원문으로 대체한다.
+- 사진은 비전 입력으로 항상 JPEG 로 다시 인코딩해(EXIF 등 메타데이터 제거) 보내고, 긴 변은 최대 1568px 로 줄인다. HEIC 는 비전 입력이 안 돼 사진 없이 Brief 를 만든다.
+- 수정 지시(Sonnet): `{editInstruction, keep, isLayoutOnly}` 구조로 정제한다. 거부(refusal)면 수정을 `SAFETY_REJECTED` 로 끝내고, 실패면 지시 원문으로 대체한다. 편집 프롬프트 끝에도 생성 때와 같은 `Avoid: …` 금지 항목을 항상 붙인다.
+- 분류기 호출은 전용 시간 초과(`app.llm.classifier-timeout-sec`, 기본 15초)를 쓴다. 넘으면 fail-closed(502).

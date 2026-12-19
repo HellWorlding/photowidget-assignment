@@ -1,6 +1,5 @@
 package com.photowidget.server.llm
 
-import com.photowidget.server.storage.ImageDimensions
 import com.photowidget.server.storage.ImageFormat
 import java.awt.Color
 import java.awt.RenderingHints
@@ -14,24 +13,14 @@ class VisionImage(val base64: String, val mediaType: String)
 
 /**
  * 비전 입력용 사진. Claude 는 이미지 한 장이 5MB 를 넘으면 거절하고 긴 변이 크면 어차피 줄여 보므로,
- * 크면 긴 변 [MAX_EDGE] 이하 JPEG 로 줄인다(서브샘플링으로 읽어 큰 사진도 메모리를 적게 쓴다).
+ * 항상 JPEG 로 다시 인코딩한다(EXIF·위치 같은 메타데이터가 Anthropic 으로 나가지 않게). 크면 긴 변 [MAX_EDGE] 이하로 줄인다(서브샘플링으로 읽어 큰 사진도 메모리를 적게 쓴다).
  * HEIC 는 지원하지 않아 null, 디코딩이 안 되는 큰 사진도 null(사진 없이 진행).
  */
 object VisionPhoto {
     const val MAX_EDGE = 1568
-    private const val PASS_THROUGH_BYTES = 3_500_000
-    private const val PASS_THROUGH_EDGE = 2000L
 
     fun prepare(bytes: ByteArray, format: ImageFormat): VisionImage? {
-        val media = when (format) {
-            ImageFormat.JPEG -> "image/jpeg"
-            ImageFormat.PNG -> "image/png"
-            ImageFormat.HEIC -> return null
-        }
-        val dim = ImageDimensions.read(bytes, format)
-        if (bytes.size <= PASS_THROUGH_BYTES && dim != null && maxOf(dim.width, dim.height) <= PASS_THROUGH_EDGE) {
-            return VisionImage(Base64.getEncoder().encodeToString(bytes), media)
-        }
+        if (format == ImageFormat.HEIC) return null
         return try {
             val jpeg = downscale(bytes) ?: return null
             VisionImage(Base64.getEncoder().encodeToString(jpeg), "image/jpeg")

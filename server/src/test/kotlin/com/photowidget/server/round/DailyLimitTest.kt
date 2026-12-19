@@ -79,7 +79,7 @@ class DailyLimitTest(
     private fun ready(): Pair<String, String> {
         val sid = read(mvc.perform(post("/api/sessions")).andExpect(status().isCreated).text(), "$.sessionId") as String
         val pid = read(
-            mvc.perform(multipart("/api/sessions/$sid/photos").file(MockMultipartFile("file", "a.jpg", "image/jpeg", TestImages.jpeg(100, 80))).param("consent", "true"))
+            mvc.perform(multipart("/api/sessions/$sid/photos").file(MockMultipartFile("file", "a.jpg", "image/jpeg", TestImages.realJpeg(100, 80))).param("consent", "true"))
                 .andExpect(status().isCreated).text(), "$.photoId") as String
         mvc.perform(put("/api/sessions/$sid/survey").contentType(MediaType.APPLICATION_JSON).content(SURVEY)).andExpect(status().isOk)
         return sid to pid
