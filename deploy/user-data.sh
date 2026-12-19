@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lightsail 시작 스크립트(첫 부팅에 root 로 한 번 실행). Ubuntu 24.04.
+# Lightsail 시작 스크립트(첫 부팅에 root 로 한 번 실행, 또는 이미 있는 인스턴스에 ssh 로 sudo bash -s). Ubuntu 22.04·24.04.
 # 설치: OpenJDK 21 JRE, Caddy. 만듦: photowidget 사용자, 폴더, systemd 유닛.
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
@@ -13,6 +13,15 @@ curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' > /etc/
 apt-get -o DPkg::Lock::Timeout=600 update -y
 apt-get -o DPkg::Lock::Timeout=600 install -y caddy
 
+# RAM 이 1.5GB 보다 작으면(micro 번들) 1GB 스왑을 만든다.
+MEM_MB=$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo)
+if [ "$MEM_MB" -lt 1500 ] && [ ! -f /swapfile ]; then
+  fallocate -l 1G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile
+  echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+# 힙: RAM 의 절반(1GB 인스턴스면 약 450MB).
+XMX_MB=$(( MEM_MB / 2 ))
+
 id photowidget >/dev/null 2>&1 || useradd --system --home-dir /var/lib/photowidget --shell /usr/sbin/nologin photowidget
 
 install -d -o root -m 755 /opt/photowidget
@@ -21,8 +30,7 @@ install -d -o root -g root -m 700 /etc/photowidget
 # 비밀값 파일: 처음엔 비어 있다. deploy/set-secrets.sh 가 채운다.
 install -o root -g root -m 600 /dev/null /etc/photowidget/env
 
-# 힙: RAM 2GB 에서 1GB. (RAM 이 더 작은 번들로 바꾸면 -Xmx 를 줄인다)
-cat > /etc/systemd/system/photowidget.service <<'UNIT'
+cat > /etc/systemd/system/photowidget.service <<UNIT
 [Unit]
 Description=PhotoWidget server
 After=network-online.target
@@ -33,7 +41,7 @@ User=photowidget
 Group=photowidget
 WorkingDirectory=/var/lib/photowidget
 EnvironmentFile=/etc/photowidget/env
-ExecStart=/usr/bin/java -Xmx1g -jar /opt/photowidget/server.jar --app.data-dir=/var/lib/photowidget --server.address=127.0.0.1 --server.port=8080
+ExecStart=/usr/bin/java -Xmx${XMX_MB}m -jar /opt/photowidget/server.jar --app.data-dir=/var/lib/photowidget --server.address=127.0.0.1 --server.port=8080
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true

@@ -3,7 +3,7 @@
 # 사용: ./destroy.sh [인스턴스이름]
 set -euo pipefail
 
-NAME="${1:-photowidget-demo}"
+NAME="${1:-photowidget-server}"
 REGION="ap-northeast-2"
 
 echo "지울 것: 인스턴스 '$NAME' 과 고정 IP '${NAME}-ip' (서버의 DB·사진·생성 이미지가 모두 사라진다)"

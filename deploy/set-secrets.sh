@@ -5,7 +5,7 @@
 set -euo pipefail
 
 KEY="${1:?사용: ./set-secrets.sh <SSH-키-경로> [인스턴스이름]}"
-NAME="${2:-photowidget-demo}"
+NAME="${2:-photowidget-server}"
 REGION="ap-northeast-2"
 
 ask() { # 변수이름 안내 → 변수에 저장(화면에 에코 없음)

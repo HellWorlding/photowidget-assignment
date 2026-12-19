@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # jar 를 빌드해 올리고 서비스를 재시작한다.
-# 사용: ./deploy.sh <SSH-키-경로> [인스턴스이름]   (이름 기본 photowidget-demo)
+# 사용: ./deploy.sh <SSH-키-경로> [인스턴스이름]   (이름 기본 photowidget-server)
 set -euo pipefail
 
 KEY="${1:?사용: ./deploy.sh <SSH-키-경로> [인스턴스이름]}"
-NAME="${2:-photowidget-demo}"
+NAME="${2:-photowidget-server}"
 REGION="ap-northeast-2"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SERVER_DIR="${HERE}/../server"

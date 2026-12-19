@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Lightsail 인스턴스·고정 IP·방화벽을 만든다. 처음 한 번만 캡틴이 실행한다.
-# 사용: ./create-instance.sh [인스턴스이름]   (기본 photowidget-demo)
+# 사용: ./create-instance.sh [인스턴스이름]   (기본 photowidget-server)
 set -euo pipefail
 
-NAME="${1:-photowidget-demo}"
+NAME="${1:-photowidget-server}"
 REGION="ap-northeast-2"
 ZONE="${REGION}a"
 BLUEPRINT="ubuntu_24_04"   # Ubuntu 24.04 LTS (get-blueprints 로 확인)
