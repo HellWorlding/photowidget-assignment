@@ -54,12 +54,15 @@ enum FlowEnvironment {
     static func makeApi() -> CharacterApi {
         if args.contains("-liveApi"), let url = AppConfig.apiBaseURL, !url.absoluteString.isEmpty {
             let code = Bundle.main.object(forInfoDictionaryKey: "DemoAccessCode") as? String
-            return LiveApi(baseURL: url, accessCode: code)
+            let live = LiveApi(baseURL: url, accessCode: code)
+            Task { @MainActor in EditContext.shared.api = live }
+            return live
         }
         // 데모 화면 중 후보·횟수 0 은 빨리 끝나게.
         let fast = ["candidates", "exhausted", "selected"].contains(demoScreen ?? "") || (demoScreen ?? "").hasPrefix("home")
         let api = FakeApi(delays: fast ? [0.2, 0.3, 0.4] : [2, 3.5, 5])
         if args.contains("-fakeFail") { Task { await api.setFailAll(true) } }
+        Task { @MainActor in EditContext.shared.api = api }   // 수정 화면이 같은 API(같은 가짜 상태)를 쓰게
         return api
     }
 

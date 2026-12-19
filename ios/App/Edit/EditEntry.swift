@@ -2,6 +2,7 @@ import SwiftUI
 
 /// 위젯 세트 화면에서 수정 화면을 여는 버튼.
 struct EditEntryButton: View {
+    var onClose: () -> Void = {}
     @State private var model: EditModel?
     @State private var errorText: String?
     @State private var opening = false
@@ -14,11 +15,11 @@ struct EditEntryButton: View {
             .buttonStyle(.bordered).disabled(opening)
             if let errorText { Text(errorText).font(.footnote).foregroundStyle(.red) }
         }
-        .sheet(item: Binding(get: { model.map { Box(model: $0) } }, set: { if $0 == nil { model = nil } })) { box in
+        .sheet(item: Binding(get: { model.map { Box(model: $0) } }, set: { if $0 == nil { model = nil; onClose() } })) { box in
             NavigationStack {
                 EditView(model: box.model)
                     .navigationTitle("캐릭터 고치기").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("닫기") { model = nil } } }
+                    .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("닫기") { model = nil; onClose() } } }
             }
         }
     }

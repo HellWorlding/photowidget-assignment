@@ -24,6 +24,12 @@ final class HomeModel {
         png = store?.readCharacter()
     }
 
+    /// 다른 화면(수정 화면)이 저장소의 캐릭터를 바꾼 뒤 미리보기를 다시 읽는다.
+    func reloadFromStore() {
+        png = store?.readCharacter()
+        if let d = store?.readData() { data = d }
+    }
+
     var hasCharacter: Bool { data != nil && png != nil }
     var canAddTodo: Bool { (data?.todos.count ?? 0) < HomeLogic.maxTodos }
 
