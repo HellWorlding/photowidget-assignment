@@ -1,6 +1,8 @@
 package com.photowidget.server.round
 
+import com.photowidget.server.security.Authorities
 import org.springframework.http.HttpStatus
+import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
@@ -17,6 +19,7 @@ class RoundController(
     private val characters: CharacterService,
 ) {
     @PostMapping("/api/sessions/{sessionId}/rounds")
+    @PreAuthorize(Authorities.REQUIRES_FREE_TIER)
     @ResponseStatus(HttpStatus.ACCEPTED)
     fun startRound(
         @PathVariable sessionId: String,
@@ -32,6 +35,7 @@ class RoundController(
     fun select(@PathVariable sessionId: String, @RequestBody body: SelectionRequest) = rounds.select(sessionId, body)
 
     @PostMapping("/api/characters/{characterId}/edits")
+    @PreAuthorize(Authorities.REQUIRES_FREE_TIER)
     @ResponseStatus(HttpStatus.ACCEPTED)
     fun startEdit(
         @PathVariable characterId: String,

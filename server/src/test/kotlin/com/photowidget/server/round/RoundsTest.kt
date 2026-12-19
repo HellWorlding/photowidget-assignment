@@ -11,6 +11,7 @@ import com.photowidget.server.port.FakeImageProvider
 import com.photowidget.server.port.GeneratedBrief
 import com.photowidget.server.port.ImageProvider
 import com.photowidget.server.port.ImageResult
+import com.photowidget.server.quota.LimitedImageProvider
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -113,13 +114,16 @@ class RoundsTestConfig {
 @Import(RoundsTestConfig::class)
 class RoundsTest(
     @Autowired val mvc: MockMvc,
-    @Autowired val provider: ScriptedImageProvider,
+    @Autowired imageProvider: ImageProvider,
     @Autowired val brief: ScriptedBrief,
     @Autowired val classifier: ScriptedClassifier,
     @Autowired val clock: MutableClock,
     @Autowired val repo: RoundRepository,
     @Autowired val sweeper: StartupSweeper,
 ) {
+    /** 공급자 빈은 하루 상한 데코레이터로 감싸여 있다. 호출을 세는 진짜 대역을 꺼낸다. */
+    val provider = (imageProvider as LimitedImageProvider).delegate as ScriptedImageProvider
+
     companion object {
         val tmp: Path = Files.createTempDirectory("pw-rounds-test")
 

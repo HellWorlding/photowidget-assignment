@@ -1,6 +1,8 @@
 package com.photowidget.server.web
 
+import com.photowidget.server.security.denial
 import org.slf4j.LoggerFactory
+import org.springframework.security.access.AccessDeniedException
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
@@ -19,6 +21,10 @@ class GlobalExceptionHandler {
 
     @ExceptionHandler(ApiException::class)
     fun api(e: ApiException) = respond(e.status, e.code, e.message, e.detail)
+
+    /** `@PreAuthorize` 거부. 안 잡으면 아래 Exception 처리기에서 500 이 된다. */
+    @ExceptionHandler(AccessDeniedException::class)
+    fun denied(e: AccessDeniedException) = api(denial())
 
     @ExceptionHandler(MaxUploadSizeExceededException::class)
     fun tooLarge(e: MaxUploadSizeExceededException) = api(ApiException.fileTooLarge())

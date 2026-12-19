@@ -1,6 +1,7 @@
 package com.photowidget.server.round
 
 import com.photowidget.server.job.JobStatus
+import com.photowidget.server.quota.DailyImageLimit
 import com.photowidget.server.quota.QuotaPolicy
 import com.photowidget.server.quota.QuotaStore
 import com.photowidget.server.session.SessionRepository
@@ -26,6 +27,7 @@ class RoundService(
     private val repo: RoundRepository,
     private val sessions: SessionRepository,
     private val quotas: QuotaStore,
+    private val daily: DailyImageLimit,
     private val runner: RoundRunner,
     private val clock: Clock,
     txManager: PlatformTransactionManager,
@@ -35,7 +37,7 @@ class RoundService(
 
     private fun now() = clock.instant().truncatedTo(ChronoUnit.SECONDS).toString()
 
-    /** 계약 2.4. 검사 순서: 세션 → 키 → 같은 키 → 본문 → 설문 → 사진 → 진행 중 → 횟수. */
+    /** 계약 2.4. 검사 순서: 세션 → 키 → 같은 키 → 본문 → 설문 → 사진 → 진행 중 → 횟수 → 하루 상한. */
     fun start(sessionId: String, keyHeader: String?, body: StartRoundRequest): RoundStarted {
         sessions.findSession(sessionId) ?: throw ApiException.notFound("세션을 찾을 수 없어요.")
         val key = requireKey(keyHeader)
@@ -46,6 +48,7 @@ class RoundService(
             if (photoId !in sessions.photoIds(sessionId)) throw ApiException.notFound("사진을 찾을 수 없어요.")
             repo.activeRoundId(sessionId)?.let { throw ApiException.jobInProgress(it) }
             if (!QuotaPolicy.roundAllowed(quotas.of(sessionId).roundsUsed)) throw ApiException.quotaExceeded("round")
+            if (daily.remaining() < QuotaPolicy.IMAGE_CALLS_PER_ROUND_MAX) throw ApiException.dailyLimitReached()
             val id = sessions.newId("rnd")
             tx.executeWithoutResult {
                 repo.insertRound(id, sessionId, photoId, key, now(), List(QuotaPolicy.CANDIDATES_PER_ROUND) { sessions.newId("can") })

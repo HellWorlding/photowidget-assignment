@@ -7,6 +7,7 @@ import com.photowidget.server.port.Classification
 import com.photowidget.server.port.CommentClassifier
 import com.photowidget.server.port.ImageProvider
 import com.photowidget.server.port.ImageResult
+import com.photowidget.server.quota.DailyImageLimit
 import com.photowidget.server.quota.QuotaPolicy
 import com.photowidget.server.quota.QuotaStore
 import com.photowidget.server.session.SessionRepository
@@ -27,6 +28,7 @@ class EditService(
     private val repo: RoundRepository,
     private val sessions: SessionRepository,
     private val quotas: QuotaStore,
+    private val daily: DailyImageLimit,
     private val files: FileStore,
     private val briefs: BriefGenerator,
     private val images: ImageProvider,
@@ -41,7 +43,7 @@ class EditService(
 
     private fun now() = clock.instant().truncatedTo(ChronoUnit.SECONDS).toString()
 
-    /** 검사 순서: 캐릭터 → 키 → 같은 키 → 본문 → 기준 버전 → 코멘트 분류 → 진행 중 → 횟수. */
+    /** 검사 순서: 캐릭터 → 키 → 같은 키 → 본문 → 기준 버전 → 코멘트 분류 → 진행 중 → 횟수 → 하루 상한. */
     fun start(characterId: String, keyHeader: String?, body: StartEditRequest): EditStarted {
         val ch = repo.findCharacter(characterId) ?: throw ApiException.notFound("캐릭터를 찾을 수 없어요.")
         val key = requireKey(keyHeader)
@@ -56,6 +58,7 @@ class EditService(
             repo.findEditByKey(characterId, key)?.let { return EditStarted(it.id, JobStatus.PENDING, quotas.of(ch.sessionId)) }
             repo.activeEditId(ch.sessionId)?.let { throw ApiException.jobInProgress(it) }
             if (!QuotaPolicy.editAllowed(quotas.of(ch.sessionId).editsUsed)) throw ApiException.quotaExceeded("edit")
+            if (daily.remaining() < 1) throw ApiException.dailyLimitReached()
             val newId = sessions.newId("edt")
             tx.executeWithoutResult { repo.insertEdit(newId, characterId, ch.sessionId, base, instruction, key, now()) }
             newId
