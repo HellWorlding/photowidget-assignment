@@ -225,3 +225,28 @@ struct ApiError: Error, Equatable, LocalizedError {
         return ApiError(status: status, code: "INTERNAL_ERROR", message: "문제가 생겼어요. 잠시 뒤 다시 시도해 주세요.", detail: nil)
     }
 }
+
+/// 2.4 본문. `request` 는 다시 뽑기에만 담는다(nil 이면 키 자체를 보내지 않는다).
+struct RoundRequestBody: Encodable, Equatable {
+    var photoId: String
+    var request: String?
+}
+
+/// 다시 뽑기 요청 글: 1~300자, 앞뒤 공백 제거.
+enum RerollRequest {
+    static let maxLength = 300
+    static let chips = ["더 귀엽게", "표정을 웃게", "색을 밝게", "팔다리를 짧게"]
+
+    static func clean(_ t: String) -> String { t.trimmingCharacters(in: .whitespacesAndNewlines) }
+    static func limited(_ t: String) -> String { String(t.prefix(maxLength)) }
+    /// 예시 칩을 눌렀을 때 입력 뒤에 덧붙인다(이미 있으면 그대로, 300자 넘으면 덧붙이지 않는다).
+    static func appending(_ chip: String, to t: String) -> String {
+        let base = clean(t)
+        if base.contains(chip) { return t }
+        let next = base.isEmpty ? chip : base + ", " + chip
+        return next.count > maxLength ? t : next
+    }
+    static func canSend(_ t: String, roundsLeft: Int, busy: Bool) -> Bool {
+        !clean(t).isEmpty && clean(t).count <= maxLength && roundsLeft > 0 && !busy
+    }
+}

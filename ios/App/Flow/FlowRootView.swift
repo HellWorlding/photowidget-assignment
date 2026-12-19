@@ -59,7 +59,7 @@ enum FlowEnvironment {
             return live
         }
         // 데모 화면 중 후보·횟수 0 은 빨리 끝나게.
-        let fast = ["candidates", "exhausted", "selected"].contains(demoScreen ?? "") || (demoScreen ?? "").hasPrefix("home")
+        let fast = ["candidates", "exhausted", "selected", "reroll", "reroll-error"].contains(demoScreen ?? "") || (demoScreen ?? "").hasPrefix("home")
         let api = FakeApi(delays: fast ? [0.2, 0.3, 0.4] : [2, 3.5, 5])
         if args.contains("-fakeFail") { Task { await api.setFailAll(true) } }
         if args.contains("-fakePerson") || demoScreen == "photo-person" { Task { await api.setPerson(true) } }

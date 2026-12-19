@@ -68,6 +68,8 @@ targets:
       # 위젯 세트 편집 로직·저장(App/Home)도 다른 App 코드 없이 컴파일되므로 테스트에 넣는다.
       - path: App/Home
       - path: App/Edit
+      # 카드 스타일(App/Style)은 Home·Edit 뷰가 쓰므로 함께 컴파일한다.
+      - path: App/Style
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).tests

@@ -17,8 +17,8 @@ struct HomeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     previews(scale: scale)
-                    todoSection
-                    ddaySection
+                    todoSection.id("todo")
+                    ddaySection.id("dday")
                     HomeAdjustView(model: model, scale: scale)
                     Button { model.showGuide = true } label: {
                         Label("홈 화면에 추가하는 법", systemImage: "plus.square.on.square").frame(maxWidth: .infinity)
@@ -79,17 +79,17 @@ struct HomeView: View {
                     }
                     .buttonStyle(.plain).accessibilityLabel(t.done ? "완료 취소" : "완료")
                     TextField("할 일", text: Binding(get: { t.title }, set: { model.renameTodo(t.id, $0) }))
-                        .focused($focused).textFieldStyle(.roundedBorder)
+                        .focused($focused).textFieldStyle(.card)
                     Button(role: .destructive) { model.removeTodo(t.id) } label: { Image(systemName: "trash") }
                         .buttonStyle(.plain).foregroundStyle(.red).accessibilityLabel("삭제")
                 }
             }
             if model.canAddTodo {
-                HStack {
+                HStack(spacing: 10) {
                     TextField("할 일 추가", text: $model.newTodo)
-                        .focused($focused).textFieldStyle(.roundedBorder).submitLabel(.done)
+                        .focused($focused).textFieldStyle(.card).submitLabel(.done)
                         .onSubmit { model.addTodo() }
-                    Button("추가") { model.addTodo() }.buttonStyle(.bordered)
+                    Button("추가") { model.addTodo() }.buttonStyle(.bordered).controlSize(.large)
                         .disabled(model.newTodo.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             } else {
@@ -101,12 +101,16 @@ struct HomeView: View {
     private var ddaySection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("디데이").font(.headline)
-            TextField("디데이 이름", text: Binding(get: { model.data?.dday.title ?? "" }, set: { model.setDDayTitle($0) }))
-                .focused($focused).textFieldStyle(.roundedBorder)
-            DatePicker("날짜", selection: Binding(
-                get: { HomeLogic.date(from: model.data?.dday.date ?? "") ?? .now },
-                set: { model.setDDayDate($0) }), displayedComponents: .date)
-                .environment(\.locale, Locale(identifier: "ko_KR"))
+            CardField("디데이 이름") {
+                TextField("디데이 이름", text: Binding(get: { model.data?.dday.title ?? "" }, set: { model.setDDayTitle($0) }))
+                    .focused($focused)
+            }
+            CardField {
+                DatePicker("날짜", selection: Binding(
+                    get: { HomeLogic.date(from: model.data?.dday.date ?? "") ?? .now },
+                    set: { model.setDDayDate($0) }), displayedComponents: .date)
+                    .environment(\.locale, Locale(identifier: "ko_KR"))
+            }
         }
     }
 }

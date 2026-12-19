@@ -42,12 +42,13 @@ actor FakeApi: CharacterApi {
     private var rounds: [String: FakeRound] = [:]
     private var characters: [String: CharacterInfo] = [:]
     private var idempotent: [String: RoundStarted] = [:]
-    private let roundsMax = 2, editsMax = 5
+    private let roundsMax: Int, editsMax = 5
 
     /// - delays: 후보 3장이 각각 끝나는 데 걸리는 초.
     /// - editDelay: 수정 한 번이 끝나는 데 걸리는 초.
-    init(delays: [TimeInterval] = [2, 3.5, 5], editDelay: TimeInterval = 2.5, now: @escaping @Sendable () -> Date = { Date() }) {
+    init(delays: [TimeInterval] = [2, 3.5, 5], roundsMax: Int = 5, editDelay: TimeInterval = 2.5, now: @escaping @Sendable () -> Date = { Date() }) {
         self.delays = delays
+        self.roundsMax = roundsMax
         self.editDelay = editDelay
         self.now = now
     }
@@ -105,10 +106,22 @@ actor FakeApi: CharacterApi {
         return saved
     }
 
-    func startRound(sessionId: String, photoId: String, idempotencyKey: String) async throws -> RoundStarted {
+    func startRound(sessionId: String, photoId: String, request: String?, idempotencyKey: String) async throws -> RoundStarted {
         guard let s = sessions[sessionId] else { throw notFound("세션을 찾을 수 없어요.") }
         if let prev = idempotent[idempotencyKey] { return prev }
         guard s.photos.contains(photoId) else { throw notFound("사진을 찾을 수 없어요.") }
+        var shift = 0
+        if let request {
+            let c = RerollRequest.clean(request)
+            if c.isEmpty || c.count > RerollRequest.maxLength {
+                throw invalid("요청 글은 1~300자로 적어 주세요.", "request")
+            }
+            if c.contains("거부") {
+                throw ApiError(status: 422, code: "SAFETY_REJECTED", message: "이 요청으로는 만들 수 없어요.",
+                               detail: ["reason": .string("franchise_ip"), "field": .string("request")])
+            }
+            shift = c.count % 4 + 1   // 요청에 따라 다음 후보 색이 달라지는 흉내
+        }
         guard s.survey != nil else {
             throw ApiError(status: 409, code: ApiError.invalidState, message: "먼저 설문을 저장해 주세요.", detail: nil)
         }
@@ -118,6 +131,7 @@ actor FakeApi: CharacterApi {
         guard quota(sessionId).roundsLeft > 0 else {
             throw ApiError(status: 409, code: ApiError.quotaExceeded, message: "다시 뽑기 횟수를 모두 썼어요.", detail: ["kind": .string("round")])
         }
+        counter += shift
         let id = nextId("rnd")
         let assets = (0..<3).map { _ in nextId("ast") }
         rounds[id] = FakeRound(sessionId: sessionId, photoId: photoId, start: now(), failAll: failAll, assetIds: assets)

@@ -24,6 +24,13 @@ final class LiveFlowUITests: XCTestCase {
         b.tap()
     }
 
+    /// "다시 뽑기" → 입력창에서 예시 칩을 눌러 요청을 채우고 보낸다.
+    private func reroll(send: Bool = true) {
+        tap("다시 뽑기")
+        tap("더 귀엽게")
+        if send { tap("이 요청으로 다시 뽑기") }
+    }
+
     private func see(_ text: String, timeout: TimeInterval = 90) {
         XCTAssertTrue(app.staticTexts[text].firstMatch.waitForExistence(timeout: timeout), "글 없음: \(text)")
     }
@@ -56,10 +63,10 @@ final class LiveFlowUITests: XCTestCase {
         sleep(2); shot("1-waiting")
         see("마음에 드는 캐릭터를 골라 주세요")
         sleep(1); shot("2-candidates")
-        tap("다시 뽑기")
+        reroll()
         see("보통 1분 안에 끝나요", timeout: 15)
         see("마음에 드는 캐릭터를 골라 주세요")
-        XCTAssertTrue(app.staticTexts["다시 뽑기 0회 남음 (총 2회)"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["다시 뽑기 4회 남음 (총 5회)"].waitForExistence(timeout: 5))
         shot("3-candidates-reroll")
         pickFirstCandidate()
         tap("이 캐릭터로 정하기")
@@ -116,7 +123,7 @@ final class LiveFlowUITests: XCTestCase {
         toSurvey()
         tap("캐릭터 만들기")
         see("마음에 드는 캐릭터를 골라 주세요")
-        tap("다시 뽑기")
+        reroll()
         see("오늘 만들 수 있는 양을 모두 썼어요. 내일 다시 시도해 주세요.", timeout: 15)
         shot("8-429")
     }

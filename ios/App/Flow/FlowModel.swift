@@ -23,6 +23,10 @@ final class FlowModel {
     private(set) var surveyHint: String?    // "사진을 보고 골라 봤어요: …" (analysis 가 있을 때만)
     private(set) var photoNotice: String?   // 사람 사진·안전 거절: 사진 단계에 서버 메시지를 보여 준다
     private(set) var home: HomeModel?
+    // 다시 뽑기 요청 입력창(시트)
+    var showReroll = false
+    var rerollText = ""
+    private(set) var rerollError: String?
 
     private let api: CharacterApi
     private let defaults: UserDefaults
@@ -33,6 +37,7 @@ final class FlowModel {
     private var photoId: String?
     private var photoData: Data?
     private var rerollWithNewPhoto = false
+    private var lastRequest: String?   // 직전 라운드의 요청 글(실패 뒤 "다시 시도" 에 그대로 쓴다)
     private var pollTask: Task<Void, Never>?
     private static let sessionKey = "flow.sessionId"
     private static let homeCharacterKey = "home.characterId"   // 위젯 저장소에 올라간 캐릭터
@@ -47,6 +52,7 @@ final class FlowModel {
     }
 
     var roundsLeft: Int { quota?.roundsLeft ?? 0 }
+    var canSendReroll: Bool { RerollRequest.canSend(rerollText, roundsLeft: roundsLeft, busy: busy) }
     var hasPhoto: Bool { photoImage != nil || photoId != nil }
 
     // MARK: 화면 이동
@@ -65,6 +71,27 @@ final class FlowModel {
         rerollWithNewPhoto = forReroll
         message = nil
         step = .photo
+    }
+
+    /// "다시 뽑기": 요청 입력창을 연다(같은 사진). 보내기 전에는 아무것도 부르지 않는다.
+    func openReroll() { rerollText = ""; rerollError = nil; message = nil; showReroll = true }
+    func addRerollChip(_ chip: String) { rerollText = RerollRequest.appending(chip, to: rerollText); rerollError = nil }
+    func editRerollText(_ t: String) { rerollText = RerollRequest.limited(t); rerollError = nil }
+
+    /// "이 요청으로 다시 뽑기". 거부(422 request)·502·429·409 는 입력창 안에 한 줄로 보이고 글은 남는다.
+    func submitReroll() async {
+        guard canSendReroll else { return }
+        let request = RerollRequest.clean(rerollText)
+        await run {
+            do {
+                self.rerollError = nil
+                try await self.beginRound(request: request)
+                self.showReroll = false
+                self.rerollText = ""
+            } catch let e as ApiError {
+                self.rerollError = e.message
+            }
+        }
     }
 
     func backToSurvey() { stopPolling(); message = nil; step = .survey }
@@ -127,8 +154,10 @@ final class FlowModel {
             self.photoId = up.photoId
             self.photoData = nil
             if self.rerollWithNewPhoto {
+                // 새 사진을 올렸으면 요청 입력창을 거친다(요청은 다시 뽑기에 필수).
                 self.rerollWithNewPhoto = false
-                try await self.beginRound()
+                self.openReroll()
+                self.step = .candidates
             } else {
                 if let r = SurveyHint.apply(up.analysis, to: self.survey) {
                     self.survey = r.survey; self.surveyHint = r.note
@@ -150,7 +179,8 @@ final class FlowModel {
         }
     }
 
-    func rerollSamePhoto() async { await run { try await self.beginRound() } }
+    /// 생성 실패 뒤 "다시 시도": 직전과 같은 요청으로 다시 건다.
+    func rerollSamePhoto() async { await run { try await self.beginRound(request: self.lastRequest) } }
 
     func chooseSelected() async {
         guard let sid = sessionId, let cid = selectedCandidateId else { return }
@@ -208,7 +238,7 @@ final class FlowModel {
         do { try await work() }
         catch {
             if let e = error as? ApiError, e.code == "SAFETY_REJECTED",
-               let f = e.detailString("field"), ["styleText", "moodText", "comment"].contains(f) {
+               let f = e.detailString("field"), ["styleText", "moodText", "comment", "request"].contains(f) {
                 fieldErrors[f] = e.message   // 칸 아래에만 보여 준다. 설문 화면에 머문다.
             } else {
                 message = errorText(error)
@@ -234,9 +264,10 @@ final class FlowModel {
         defaults.removeObject(forKey: Self.sessionKey)
     }
 
-    private func beginRound() async throws {
+    private func beginRound(request: String? = nil) async throws {
         guard let sid = sessionId, let pid = photoId else { return }
-        let started = try await api.startRound(sessionId: sid, photoId: pid, idempotencyKey: UUID().uuidString)
+        let started = try await api.startRound(sessionId: sid, photoId: pid, request: request, idempotencyKey: UUID().uuidString)
+        lastRequest = request
         quota = started.quota
         round = nil; images = [:]; selectedCandidateId = nil
         waitStart = Date()
@@ -310,14 +341,26 @@ final class FlowModel {
             setPhoto(data: sample); step = .survey
             survey.style = .custom; survey.styleText = "거부될 만화 캐릭터"
             await submitSurvey()
-        case "waiting", "candidates", "exhausted", "selected", "home", "home-edit", "home-adjust", "home-guide":
+        case "reroll", "reroll-error":
+            setPhoto(data: sample)
+            await submitPhoto2(sample)
+            await waitFor(.candidates)
+            openReroll()
+            if name == "reroll-error" {
+                rerollText = "거부될 요청"
+                await submitReroll()
+            }
+        case "waiting", "candidates", "exhausted", "selected", "home", "home-edit", "home-adjust", "home-guide", "home-dday":
             setPhoto(data: sample)
             await submitPhoto2(sample)
             if name == "waiting" { return }
             await waitFor(.candidates)
             if name == "exhausted" {
-                await rerollSamePhoto()
-                await waitFor(.waiting); await waitFor(.candidates)
+                for _ in 0..<4 {
+                    rerollText = "더 귀엽게"
+                    await submitReroll()
+                    await waitFor(.waiting); await waitFor(.candidates)
+                }
             }
             if name == "selected" || name.hasPrefix("home"), let first = round?.candidates.first(where: { $0.status == .succeeded }) {
                 selectedCandidateId = first.candidateId
@@ -327,6 +370,7 @@ final class FlowModel {
                 await goHome()
                 if name == "home-edit" { home?.demoEdit() }
                 if name == "home-adjust" { home?.demoAdjust() }
+                if name == "home-dday" { home?.demoDDay() }
                 if name == "home-guide" { home?.showGuide = true }
             }
         default: step = .entry

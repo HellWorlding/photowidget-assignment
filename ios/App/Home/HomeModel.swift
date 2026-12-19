@@ -127,5 +127,11 @@ final class HomeModel {
         if let first = data?.todos.first { toggleTodo(first.id) }
         setDDayTitle("면접")
         flush()
+        Task { try? await Task.sleep(nanoseconds: 800_000_000); scrollTarget = "todo" }
+    }
+
+    /// 디데이 입력 영역으로 스크롤. `-demoScreen home-dday`.
+    func demoDDay() {
+        Task { try? await Task.sleep(nanoseconds: 800_000_000); scrollTarget = "dday" }
     }
 }

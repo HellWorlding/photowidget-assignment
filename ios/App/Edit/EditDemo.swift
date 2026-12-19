@@ -9,7 +9,7 @@ struct EditDemoRoot: View {
     var body: some View {
         NavigationStack {
             Group {
-                if let model { EditView(model: model) } else { ProgressView() }
+                if let model { EditView(model: model, scrollTarget: name == "edit-layout" ? "comment" : nil) } else { ProgressView() }
             }
             .navigationTitle("캐릭터 고치기").navigationBarTitleDisplayMode(.inline)
         }
@@ -25,7 +25,7 @@ struct EditDemoRoot: View {
             let s = try await api.createSession()
             let p = try await api.uploadPhoto(sessionId: s.sessionId, data: Data([1]), filename: "a.jpg", mimeType: "image/jpeg")
             _ = try await api.saveSurvey(sessionId: s.sessionId, survey: Survey(widgets: WidgetKind.allCases, style: .cute_3d, mood: "bright", comment: ""))
-            let r = try await api.startRound(sessionId: s.sessionId, photoId: p.photoId, idempotencyKey: UUID().uuidString)
+            let r = try await api.startRound(sessionId: s.sessionId, photoId: p.photoId, request: nil, idempotencyKey: UUID().uuidString)
             try? await Task.sleep(nanoseconds: 300_000_000)
             let round = try await api.round(roundId: r.roundId)
             let info = try await api.select(sessionId: s.sessionId, candidateId: round.candidates[0].candidateId)

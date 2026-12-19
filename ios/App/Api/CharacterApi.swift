@@ -10,7 +10,8 @@ protocol CharacterApi: Sendable {
     /// 2.3
     func saveSurvey(sessionId: String, survey: Survey) async throws -> Survey
     /// 2.4 — `idempotencyKey` 는 호출마다 새 UUID. 같은 시도를 다시 보낼 때만 재사용한다.
-    func startRound(sessionId: String, photoId: String, idempotencyKey: String) async throws -> RoundStarted
+    /// `request`: 다시 뽑기 요청 글(첫 생성은 nil, 다시 뽑기는 필수 1~300자).
+    func startRound(sessionId: String, photoId: String, request: String?, idempotencyKey: String) async throws -> RoundStarted
     /// 2.5
     func round(roundId: String) async throws -> Round
     /// 2.6
