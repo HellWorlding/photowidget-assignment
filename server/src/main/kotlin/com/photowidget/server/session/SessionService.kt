@@ -1,5 +1,7 @@
 package com.photowidget.server.session
 
+import com.photowidget.server.port.Classification
+import com.photowidget.server.port.CommentClassifier
 import com.photowidget.server.quota.QuotaStore
 import com.photowidget.server.round.RoundRepository
 import com.photowidget.server.storage.FileStore
@@ -27,6 +29,7 @@ class SessionService(
     private val files: FileStore,
     private val quotas: QuotaStore,
     private val rounds: RoundRepository,
+    private val classifier: CommentClassifier,
 ) {
     private fun now() = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString()
 
@@ -50,6 +53,11 @@ class SessionService(
 
     fun saveSurvey(sessionId: String, s: Survey): Survey {
         require(sessionId)
+        // 사용자가 직접 적은 글은 수정 지시와 같은 분류기를 탄다. 순서: comment → styleText → moodText, 첫 거부에서 멈춘다.
+        for ((field, text) in listOf("comment" to s.comment, "styleText" to s.styleText, "moodText" to s.moodText)) {
+            if (text.isNullOrEmpty()) continue
+            (classifier.classify(text) as? Classification.Reject)?.let { throw ApiException.safetyRejected(it.reason, field) }
+        }
         repo.upsertSurvey(sessionId, s)
         return s
     }
