@@ -19,7 +19,8 @@ data class GeneratedBrief(
     val prompts: List<String>,
 )
 
-data class BriefInput(val survey: Survey, val photo: ByteArray, val photoMime: String)
+/** [rerollRequest]: 다시 뽑기 때 사용자가 적은 요청(정규화·안전 검사를 마친 글). 없으면 null. */
+data class BriefInput(val survey: Survey, val photo: ByteArray, val photoMime: String, val rerollRequest: String? = null)
 
 /** 수정 지시를 편집 프롬프트로 바꾼 결과. [layoutOnly] 면 이미지를 만들지 않는다(계약 2.8). [rejected] 면 LLM 이 지시를 거부한 것이라 수정 작업을 SAFETY_REJECTED 로 끝낸다. */
 data class EditPlan(val prompt: String, val layoutOnly: Boolean = false, val rejected: Boolean = false)

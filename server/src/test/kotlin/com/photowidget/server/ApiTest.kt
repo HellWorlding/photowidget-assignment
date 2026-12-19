@@ -65,8 +65,8 @@ class ApiTest(@Autowired val mvc: MockMvc, @Autowired val files: FileStore) {
         mvc.perform(post("/api/sessions")).andExpect(status().isCreated)
             .andExpect(jsonPath("$.sessionId").isString)
             .andExpect(jsonPath("$.createdAt").value(org.hamcrest.Matchers.matchesPattern("\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ")))
-            .andExpect(jsonPath("$.quota.roundsUsed").value(0)).andExpect(jsonPath("$.quota.roundsMax").value(2))
-            .andExpect(jsonPath("$.quota.roundsLeft").value(2)).andExpect(jsonPath("$.quota.editsUsed").value(0))
+            .andExpect(jsonPath("$.quota.roundsUsed").value(0)).andExpect(jsonPath("$.quota.roundsMax").value(5))
+            .andExpect(jsonPath("$.quota.roundsLeft").value(5)).andExpect(jsonPath("$.quota.editsUsed").value(0))
             .andExpect(jsonPath("$.quota.editsMax").value(5)).andExpect(jsonPath("$.quota.editsLeft").value(5))
     }
 

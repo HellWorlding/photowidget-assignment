@@ -36,9 +36,9 @@ const val CUSTOM_TEXT_MAX = 30
 private val QUOTE_LIKE = Regex("[\"'`\u00AB\u00BB\u2018-\u201F\u2039\u203A\u300C-\u300F\uFF02\uFF07]")
 
 /** 사용자 글을 프롬프트에 넣을 모양으로: 따옴표류를 지우고 코드 포인트 30개로 자른 뒤 큰따옴표로 감싼다. */
-fun quoteUserText(t: String?): String {
+fun quoteUserText(t: String?, max: Int = CUSTOM_TEXT_MAX): String {
     val clean = QUOTE_LIKE.replace(normalizeUserText(t ?: ""), "")
-    val cut = clean.codePoints().limit(CUSTOM_TEXT_MAX.toLong()).toArray().let { String(it, 0, it.size) }
+    val cut = clean.codePoints().limit(max.toLong()).toArray().let { String(it, 0, it.size) }
     return "\"" + cut.trim() + "\""
 }
 

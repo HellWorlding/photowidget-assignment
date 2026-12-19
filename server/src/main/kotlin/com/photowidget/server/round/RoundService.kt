@@ -5,7 +5,12 @@ import com.photowidget.server.quota.DailyImageLimit
 import com.photowidget.server.quota.QuotaPolicy
 import com.photowidget.server.quota.QuotaStore
 import com.photowidget.server.retention.PhotoRetentionRepository
+import com.photowidget.server.port.Classification
+import com.photowidget.server.port.CommentClassifier
 import com.photowidget.server.session.SessionRepository
+import com.photowidget.server.session.codePointLength
+import com.photowidget.server.session.hasForbiddenChars
+import com.photowidget.server.session.normalizeUserText
 import com.photowidget.server.storage.ImageFormat
 import com.photowidget.server.web.ApiException
 import org.springframework.stereotype.Service
@@ -15,6 +20,17 @@ import java.time.Clock
 import java.time.temporal.ChronoUnit
 
 const val MAX_KEY_LENGTH = 100
+const val MAX_REQUEST_LENGTH = 300
+
+/** 다시 뽑기 요청 글 검사(계약 2.4). 비었으면 null, 줄바꿈은 공백으로, 300자 초과·제어 문자는 400. */
+fun cleanRerollRequest(raw: String?): String? {
+    val t = normalizeUserText(raw ?: "").takeIf { it.isNotEmpty() } ?: return null
+    val oneLine = t.replace("\n", " ")
+    if (codePointLength(oneLine) > MAX_REQUEST_LENGTH || hasForbiddenChars(oneLine)) {
+        throw ApiException.invalid("요청은 300자 이하의 글로 적어 주세요.", "request")
+    }
+    return oneLine
+}
 
 /** Idempotency-Key 헤더 검사(계약 1.4). 없거나 비었거나 너무 길면 400. */
 fun requireKey(key: String?): String {
@@ -34,6 +50,7 @@ class RoundService(
     private val files: com.photowidget.server.storage.FileStore,
     private val clock: Clock,
     private val retention: PhotoRetentionRepository,
+    private val classifier: CommentClassifier,
     txManager: PlatformTransactionManager,
 ) {
     private val tx = TransactionTemplate(txManager)
@@ -41,13 +58,14 @@ class RoundService(
 
     private fun now() = clock.instant().truncatedTo(ChronoUnit.SECONDS).toString()
 
-    /** 계약 2.4. 검사 순서: 세션 → 키 → 같은 키 → 본문 → 설문 → 사진 → 진행 중 → 횟수 → 하루 상한. */
+    /** 계약 2.4. 검사 순서: 세션 → 키 → 같은 키 → 본문 → 설문 → 사진 → HEIC → 진행 중 → 횟수 → 하루 상한 → 요청 글 분류. */
     fun start(sessionId: String, keyHeader: String?, body: StartRoundRequest): RoundStarted {
         sessions.findSession(sessionId) ?: throw ApiException.notFound("세션을 찾을 수 없어요.")
         val key = requireKey(keyHeader)
         val created = synchronized(lock) {
             repo.findRoundByKey(sessionId, key)?.let { return RoundStarted(it.id, JobStatus.PENDING, quotas.of(sessionId)) }
             val photoId = body.photoId?.takeIf { it.isNotBlank() } ?: throw ApiException.invalid("사진을 골라 주세요.", "photoId")
+            val request = cleanRerollRequest(body.request)
             sessions.findSurvey(sessionId) ?: throw ApiException.invalidState("먼저 설문을 저장해 주세요.")
             if (photoId !in sessions.photoIds(sessionId)) throw ApiException.notFound("사진을 찾을 수 없어요.")
             if (retention.isDeleted(photoId)) throw ApiException.invalidState("사진이 만료됐어요. 다시 올려 주세요.")
@@ -58,9 +76,13 @@ class RoundService(
             repo.activeRoundId(sessionId)?.let { throw ApiException.jobInProgress(it) }
             if (!QuotaPolicy.roundAllowed(quotas.of(sessionId).roundsUsed)) throw ApiException.quotaExceeded("round")
             if (daily.remaining() < QuotaPolicy.IMAGE_CALLS_PER_ROUND_MAX) throw ApiException.dailyLimitReached()
+            // 비용이 드는 분류는 다른 모든 검사 뒤에. 거부(422)·실패(502)면 라운드도 차감도 없다.
+            request?.let { text ->
+                (classifier.classify(text) as? Classification.Reject)?.let { throw ApiException.safetyRejected(it.reason, "request") }
+            }
             val id = sessions.newId("rnd")
             tx.executeWithoutResult {
-                repo.insertRound(id, sessionId, photoId, key, now(), List(QuotaPolicy.CANDIDATES_PER_ROUND) { sessions.newId("can") })
+                repo.insertRound(id, sessionId, photoId, key, now(), List(QuotaPolicy.CANDIDATES_PER_ROUND) { sessions.newId("can") }, request)
             }
             id
         }

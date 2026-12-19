@@ -72,7 +72,7 @@ class RoundRunner(
         val survey = sessions.findSurvey(round.sessionId)
         if (photo == null || survey == null) return closeAsFailed(roundId)
 
-        val brief = briefs.generate(BriefInput(survey, photo.bytes, mimeOf(photo.format)))
+        val brief = briefs.generate(BriefInput(survey, photo.bytes, mimeOf(photo.format), round.requestText))
         if (brief.prompts.isEmpty()) return closeAsFailed(roundId)
         repo.saveBrief(roundId, brief.briefJson, brief.palette)
 
