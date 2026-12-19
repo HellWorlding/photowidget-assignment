@@ -3,6 +3,7 @@ package com.photowidget.server.port
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Conditional
 import org.springframework.context.annotation.Configuration
 import com.photowidget.server.session.CUSTOM
 import java.awt.Color
@@ -96,7 +97,7 @@ class PortConfig {
     fun fakeBriefGenerator(): BriefGenerator = FakeBriefGenerator()
 
     @Bean
-    @ConditionalOnProperty(name = ["app.providers.image"], havingValue = "fake", matchIfMissing = true)
+    @Conditional(com.photowidget.server.image.FakeImageCondition::class)
     fun fakeImageProvider(
         @Value("\${app.fake.image-delay-ms:0}") delayMs: Long,
         @Value("\${app.fake.image-failure:none}") failure: String,
