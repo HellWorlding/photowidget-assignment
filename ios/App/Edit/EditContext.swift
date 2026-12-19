@@ -5,11 +5,12 @@ import Foundation
 final class EditContext {
     static let shared = EditContext()
 
-    /// 흐름이 쓰는 API. 안 넣으면 실행 인자(`-liveApi`)·설정으로 고른 기본값.
+    /// 흐름이 쓰는 API. 안 넣으면 설정(서버 주소)·실행 인자(`-fakeApi`)로 고른 기본값.
     var api: CharacterApi?
     private lazy var fallback: CharacterApi = {
         let args = ProcessInfo.processInfo.arguments
-        if args.contains("-liveApi"),
+        // 흐름과 같은 규칙: 서버 주소가 있으면 진짜, `-fakeApi`·`-demoScreen` 일 때만 가짜.
+        if !args.contains("-fakeApi"), !args.contains("-demoScreen"),
            let s = Bundle.main.object(forInfoDictionaryKey: "ApiBaseUrl") as? String, let url = URL(string: s), !s.isEmpty {
             return LiveApi(baseURL: url, accessCode: Bundle.main.object(forInfoDictionaryKey: "DemoAccessCode") as? String)
         }
