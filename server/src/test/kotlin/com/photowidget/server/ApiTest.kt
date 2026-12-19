@@ -40,10 +40,9 @@ class ApiTest(@Autowired val mvc: MockMvc, @Autowired val files: FileStore) {
             r.add("app.data-dir") { tmp.toString() }
         }
 
-        val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2, 3)
-        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0)
-        val heic = byteArrayOf(0, 0, 0, 0x18, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(),
-            'h'.code.toByte(), 'e'.code.toByte(), 'i'.code.toByte(), 'c'.code.toByte())
+        val jpeg = TestImages.jpeg(100, 80)
+        val png = TestImages.png(100, 80)
+        val heic = TestImages.heic(100L to 80L)
         const val SURVEY = """{"widgets":["todo","dday"],"style":"cute_3d","mood":"bright","comment":"하트"}"""
     }
 
@@ -90,12 +89,12 @@ class ApiTest(@Autowired val mvc: MockMvc, @Autowired val files: FileStore) {
     }
 
     @Test
-    fun `11MB 는 413`() {
+    fun `16MB 는 413`() {
         val sid = newSession()
-        val big = ByteArray(11 * 1024 * 1024).also { jpeg.copyInto(it) }
+        val big = ByteArray(16 * 1024 * 1024).also { jpeg.copyInto(it) }
         upload(sid, "big.jpg", big).andExpect(status().isContentTooLarge)
             .andExpect(jsonPath("$.error.code").value("FILE_TOO_LARGE"))
-            .andExpect(jsonPath("$.error.detail.maxBytes").value(10485760))
+            .andExpect(jsonPath("$.error.detail.maxBytes").value(15728640))
     }
 
     @Test

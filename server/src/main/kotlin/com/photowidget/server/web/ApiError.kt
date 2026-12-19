@@ -40,8 +40,13 @@ class ApiException(
         )
 
         fun fileTooLarge() = ApiException(
-            HttpStatus.CONTENT_TOO_LARGE, "FILE_TOO_LARGE", "사진은 10MB 까지 올릴 수 있어요.",
+            HttpStatus.CONTENT_TOO_LARGE, "FILE_TOO_LARGE", "사진은 15MB 까지 올릴 수 있어요.",
             mapOf("maxBytes" to MAX_PHOTO_BYTES),
+        )
+
+        fun imageTooLarge() = ApiException(
+            HttpStatus.UNPROCESSABLE_CONTENT, "IMAGE_TOO_LARGE", "사진의 가로·세로는 8000픽셀까지 올릴 수 있어요.",
+            mapOf("maxPixels" to MAX_PHOTO_PIXELS),
         )
 
         fun unsupportedMedia() = ApiException(
@@ -50,7 +55,8 @@ class ApiException(
     }
 }
 
-const val MAX_PHOTO_BYTES = 10 * 1024 * 1024
+const val MAX_PHOTO_BYTES = 15 * 1024 * 1024
+const val MAX_PHOTO_PIXELS = 8000
 
 data class ErrorBody(val error: ErrorPayload)
 
