@@ -120,7 +120,7 @@ class LlmClient(
 
     private fun parse(res: HttpResponse<String>): LlmResult {
         val code = res.statusCode()
-        if (code != 200) return LlmResult.Failed("http $code", retryable = code == 429 || code >= 500)
+        if (code != 200) return LlmResult.Failed("http $code ${errorSummary(res.body())}".trim(), retryable = code == 429 || code >= 500)
         val root: JsonNode = try { mapper.readTree(res.body()) } catch (e: Exception) { return LlmResult.Failed("bad json") }
         if (root.path("stop_reason").asString("") == "refusal") return LlmResult.Refused
         val text = root.path("content").values().asSequence()
@@ -128,6 +128,14 @@ class LlmClient(
         if (text.isNullOrBlank()) return LlmResult.Failed("no text")
         val usage = LlmUsage(root.path("usage").path("input_tokens").asInt(0), root.path("usage").path("output_tokens").asInt(0))
         return LlmResult.Ok(text, usage)
+    }
+
+    /** API 오류 본문의 종류와 짧은 설명만(요청 형식을 고치는 데 필요). 요청 본문·이미지는 오류 본문에 없다. */
+    private fun errorSummary(body: String): String = try {
+        val e = mapper.readTree(body).path("error")
+        (e.path("type").asString("") + " " + e.path("message").asString("")).replace(Regex("\\s+"), " ").trim().take(300)
+    } catch (e: Exception) {
+        ""
     }
 
     companion object {

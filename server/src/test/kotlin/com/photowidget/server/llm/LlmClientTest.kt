@@ -66,6 +66,13 @@ class LlmClientTest {
     }
 
     @Test
+    fun `오류 본문의 종류와 설명만 실패 메시지에 담는다`() {
+        val (client, _, _) = LlmKit.client(fake)
+        fake.reply(400, """{"type":"error","error":{"type":"invalid_request_error","message":"credit balance is too low"}}""")
+        assertEquals(LlmResult.Failed("http 400 invalid_request_error credit balance is too low", false), client.call(req()))
+    }
+
+    @Test
     fun `시간 초과는 재시도 불가 Failed`() {
         val (client, _, _) = LlmKit.client(fake, responseTimeoutSec = 1)
         fake.reply(200, "{}", delayMs = 2500)
