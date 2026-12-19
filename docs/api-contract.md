@@ -89,13 +89,25 @@
 | 필드 | 값 |
 |---|---|
 | `widgets` | `todo` \| `dday` \| `calendar` 중 1개 이상 |
-| `style` | `cute_3d` \| `watercolor` \| `flat_minimal` \| `pixel` |
-| `mood` | 필수. 공백만은 안 됨. 문자열 40자 이하(예: `bright`, `calm`) [제안] |
+| `style` | `cute_3d` \| `watercolor` \| `flat_minimal` \| `pixel` \| `custom` |
+| `styleText` | `style` 이 `custom` 일 때만 필수: 사용자가 [기타] 에 적은 스타일, 1~30자, 줄바꿈 없음. 아니면 `null` 또는 생략 |
+| `mood` | 필수. 공백만은 안 됨. 문자열 40자 이하(예: `bright`, `calm`) 또는 `custom` [제안] |
+| `moodText` | `mood` 가 `custom` 일 때만 필수: [기타] 에 적은 분위기, 1~30자, 줄바꿈 없음. 아니면 `null` 또는 생략 |
 | `comment` | 자유 코멘트, 300자 이하 [제안], 비어도 됨 |
 
-→ `200` 저장된 설문 그대로. 오류: `400`(`detail.field`), `404`, `422 SAFETY_REJECTED`(코멘트 분류가 켜져 있을 때 [예약]).
+[기타] 입력(2026-12-20 사용자 결정): 앱의 스타일·분위기 칩 끝에 [기타] 가 있고, 누르면 작은 입력 칸이 열린다. 적은 내용이 그 항목의 값을 대체해 고정 칩과 똑같이 Brief 에 들어간다. `custom` 이 아닌데 `styleText`·`moodText` 가 오면 무시한다(저장하지 않는다).
+
+안전 검사: `comment`·`styleText`·`moodText` 는 모두 사용자가 직접 적은 글이라 **같은 경로**(코멘트 분류기)를 거친다. 하나라도 거부되면 저장하지 않고 `422 SAFETY_REJECTED`, `detail.reason` 과 함께 `detail.field`(`comment` | `styleText` | `moodText`)를 준다. 분류기가 꺼져 있으면(가짜 구현) 모두 통과한다.
+
+→ `200` 저장된 설문 그대로(`styleText`·`moodText` 포함). 오류: `400`(`detail.field`), `404`, `422 SAFETY_REJECTED`.
 ```json
 {"error": {"code": "INVALID_REQUEST", "message": "스타일 값을 확인해 주세요.", "detail": {"field": "style"}}}
+```
+```json
+{"widgets": ["todo"], "style": "custom", "styleText": "크레파스 낙서", "mood": "custom", "moodText": "비 오는 오후", "comment": ""}
+```
+```json
+{"error": {"code": "SAFETY_REJECTED", "message": "이 내용으로는 만들 수 없어요.", "detail": {"reason": "franchise_ip", "field": "styleText"}}}
 ```
 
 ### 2.4 라운드 시작 — `POST /api/sessions/{sessionId}/rounds`
@@ -204,7 +216,7 @@
 ```json
 {"sessionId": "ses_01", "createdAt": "2026-12-19T13:41:00Z",
  "photos": [{"photoId": "pho_01"}],
- "survey": {"widgets": ["todo", "dday", "calendar"], "style": "cute_3d", "mood": "bright", "comment": ""},
+ "survey": {"widgets": ["todo", "dday", "calendar"], "style": "cute_3d", "styleText": null, "mood": "bright", "moodText": null, "comment": ""},
  "rounds": [{"roundId": "rnd_01", "status": "SUCCEEDED"}],
  "activeJob": null,
  "characterId": "chr_01",
