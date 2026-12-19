@@ -38,6 +38,12 @@ class FileStore(props: AppProperties) {
         return null
     }
 
+    /** 올린 사진 파일을 지운다(형식을 모르므로 가능한 확장자를 모두). */
+    fun deletePhoto(photoId: String) {
+        if (!validId(photoId)) return
+        for (format in ImageFormat.entries) Files.deleteIfExists(photos.resolve("$photoId.${format.extension}"))
+    }
+
     /** 생성 이미지(자산)를 넣는다. 뒤 조각의 이미지 생성과 테스트가 쓴다. */
     fun putAsset(assetId: String, png: ByteArray) {
         require(validId(assetId))

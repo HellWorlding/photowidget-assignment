@@ -93,6 +93,8 @@
 ```
 오류: `400`(consent), `404`, `413`, `415`, `422 IMAGE_TOO_LARGE`, `422 PERSON_NOT_SUPPORTED`.
 
+원본 사진은 올린 뒤 24시간이 지나면 서버에서 지워진다(설정 `app.retention.photo-hours`). 생성된 캐릭터 이미지는 지우지 않는다.
+
 업로드 방어(2026-12-20 사용자 결정): ① 15MB 를 넘으면 본문을 다 받기 전에 멀티파트 단계에서 `413` ② 형식 판정 뒤 **전체 디코딩 없이 헤더만 읽어** 가로·세로를 구하고, 어느 한쪽이라도 8000픽셀을 넘으면 `422 IMAGE_TOO_LARGE`(`detail.maxPixels` = 8000). 헤더에서 크기를 읽지 못하면(잘렸거나 깨진 파일) `415 UNSUPPORTED_MEDIA_TYPE`.
 ```json
 {"error": {"code": "FILE_TOO_LARGE", "message": "사진은 15MB 까지 올릴 수 있어요.", "detail": {"maxBytes": 15728640}}}
@@ -141,7 +143,7 @@
 ```json
 {"roundId": "rnd_01", "status": "PENDING", "quota": {"roundsUsed": 0, "roundsMax": 2, "roundsLeft": 2, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
 ```
-오류: `400`, `401`, `404`, `409 INVALID_STATE`(설문 없음), `409 JOB_IN_PROGRESS`, `409 QUOTA_EXCEEDED`, `429 DAILY_LIMIT_REACHED`.
+오류: `400`, `401`, `404`, `409 INVALID_STATE`(설문 없음, 또는 사진이 만료돼 지워짐 — "사진이 만료됐어요. 다시 올려 주세요."), `409 JOB_IN_PROGRESS`, `409 QUOTA_EXCEEDED`, `429 DAILY_LIMIT_REACHED`.
 ```json
 {"error": {"code": "QUOTA_EXCEEDED", "message": "다시 뽑기 횟수를 모두 썼어요.", "detail": {"kind": "round"}}}
 ```
@@ -261,6 +263,9 @@
 - **하루 상한**: 공급자 호출(생성·편집, 재시도·실패 포함)을 서울 날짜별로 세어 DB 에 둔다. 작업 도중 상한에 닿으면 그 호출은 공급자에 나가지 않고 실패로 처리한다(라운드는 성공 장수로 판정).
 - **재시도**는 라운드의 장당 1회뿐이다. 수정은 재시도하지 않는다.
 - **시간 초과**는 작업을 `FAILED` 로 닫지만 이미 나간 공급자 호출을 끊지는 않는다. 늦게 온 결과는 버린다.
+
+### 2.14 상태 확인 — `GET /api/health`
+인증 없음·비용 없음. → `200 {"ok": true}`. 버전·키·경로 등 다른 정보는 넣지 않는다.
 
 ## 3. 앱이 지켜야 하는 것
 - 횟수·차감을 스스로 판정하지 않는다. 버튼을 끄는 기준도 `quota.*Left` 다.
