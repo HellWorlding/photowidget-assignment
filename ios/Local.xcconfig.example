@@ -1,0 +1,4 @@
+// 복사해서 Local.xcconfig 로 쓴다(git 제외). 실기기 빌드에 필요.
+DEVELOPMENT_TEAM = ABCDE12345
+BUNDLE_ID_PREFIX = com.yourname.characterwidget
+API_BASE_URL = http:/$()/192.168.0.10:8080
