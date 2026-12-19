@@ -21,7 +21,7 @@
 
 | HTTP | code | 뜻 | 횟수 차감 |
 |---|---|---|---|
-| 400 | `INVALID_REQUEST` | 필드 누락·형식 오류. `detail.field` | 없음 |
+| 400 | `INVALID_REQUEST` | 필드 누락·형식 오류. `detail.field`(깨진 JSON 처럼 필드를 짚을 수 없으면 `detail` 없음) | 없음 |
 | 404 | `NOT_FOUND` | 세션·작업·자산이 없음 | 없음 |
 | 409 | `QUOTA_EXCEEDED` | 라운드 또는 수정 횟수 초과. `detail.kind` = `round` \| `edit` | 없음 |
 | 409 | `JOB_IN_PROGRESS` | 같은 세션에 같은 종류 작업이 진행 중. `detail.jobId` | 없음 |
@@ -32,6 +32,8 @@
 | 422 | `PERSON_NOT_SUPPORTED` | 사람이 찍힌 사진은 받지 않는다 [확정]. 사진 분석이 켜져 있을 때만 난다 [예약] | 없음 |
 | 429 | `RATE_LIMITED` | 공급자 속도 제한 | 없음 |
 | 502 | `UPSTREAM_FAILED` | 공급자 호출 실패 | 없음 |
+| 405 | `METHOD_NOT_ALLOWED` | 그 주소가 받지 않는 메서드 | 없음 |
+| 500 | `INTERNAL_ERROR` | 서버가 처리하지 못한 오류. 앱은 `message` 를 보여 주고 다시 시도를 안내한다 | 없음 |
 
 ### 1.2 횟수(quota) — 세션·작업 응답에 항상 들어간다
 ```json
@@ -88,7 +90,7 @@
 |---|---|
 | `widgets` | `todo` \| `dday` \| `calendar` 중 1개 이상 |
 | `style` | `cute_3d` \| `watercolor` \| `flat_minimal` \| `pixel` |
-| `mood` | 문자열 40자 이하(예: `bright`, `calm`) [제안] |
+| `mood` | 필수. 공백만은 안 됨. 문자열 40자 이하(예: `bright`, `calm`) [제안] |
 | `comment` | 자유 코멘트, 300자 이하 [제안], 비어도 됨 |
 
 → `200` 저장된 설문 그대로. 오류: `400`(`detail.field`), `404`, `422 SAFETY_REJECTED`(코멘트 분류가 켜져 있을 때 [예약]).
