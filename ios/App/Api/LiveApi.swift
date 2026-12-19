@@ -35,9 +35,9 @@ struct LiveApi: CharacterApi {
         try await send("PUT", "/api/sessions/\(sessionId)/survey", body: try JSONEncoder().encode(survey))
     }
 
-    func startRound(sessionId: String, photoId: String, idempotencyKey: String) async throws -> RoundStarted {
+    func startRound(sessionId: String, photoId: String, request: String?, idempotencyKey: String) async throws -> RoundStarted {
         try await send("POST", "/api/sessions/\(sessionId)/rounds",
-                       body: try JSONEncoder().encode(["photoId": photoId]),
+                       body: try JSONEncoder().encode(RoundRequestBody(photoId: photoId, request: request)),
                        headers: ["Idempotency-Key": idempotencyKey])
     }
 
