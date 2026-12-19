@@ -69,6 +69,7 @@ enum HomeLogic {
         let data = adopting(palette: palette, existing: store.readData(), now: now)
         try store.writeCharacter(png)
         try store.writeData(data)
+        AdjustLogic.writeOriginalBackground(data.palette.background, in: store)
         return data
     }
 }
