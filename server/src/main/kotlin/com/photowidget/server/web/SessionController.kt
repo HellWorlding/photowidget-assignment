@@ -45,13 +45,14 @@ class SessionController(private val service: SessionService) {
 
     private fun validate(b: SurveyRequest): Survey {
         val widgets = b.widgets
-        if (widgets.isNullOrEmpty() || !WIDGETS.containsAll(widgets)) {
+        if (widgets.isNullOrEmpty() || !WIDGETS.containsAll(widgets) || widgets.toSet().size != widgets.size) {
             throw ApiException.invalid("위젯 종류를 확인해 주세요.", "widgets")
         }
         val style = b.style
         if (style == null || style !in STYLES) throw ApiException.invalid("스타일 값을 확인해 주세요.", "style")
         val mood = b.mood
-        if (mood.isNullOrBlank() || mood.length > 40) throw ApiException.invalid("분위기는 40자 이하로 적어 주세요.", "mood")
+        if (mood.isNullOrBlank()) throw ApiException.invalid("분위기를 적어 주세요.", "mood")
+        if (mood.length > 40) throw ApiException.invalid("분위기는 40자 이하로 적어 주세요.", "mood")
         val comment = b.comment ?: ""
         if (comment.length > 300) throw ApiException.invalid("코멘트는 300자 이하로 적어 주세요.", "comment")
         return Survey(widgets, style, mood, comment)
