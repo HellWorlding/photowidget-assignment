@@ -125,6 +125,8 @@ widget-data.json     {"schemaVersion":1,
                       "dday":{"title":"면접","date":"2026-12-24"},
                       "characterLayout":{"scale":1.0,"offsetX":0,"offsetY":0}}
 ```
+- `characterLayout.offsetX`·`offsetY` 는 캐릭터 슬롯 너비·높이에 대한 비율이다(0 = 가운데, 0.1 = 슬롯 너비의 10% 오른쪽). `scale` 은 슬롯에 맞춘 크기에 곱한다.
+- 템플릿 뷰(`TemplateViews.swift`)와 D-day 계산(`WidgetLogic.swift`)은 `ios/Shared/` 에 있다. 위젯과 앱의 위젯 세트 미리보기가 같은 뷰를 쓴다.
 - 앱이 쓰고 `WidgetCenter.reloadAllTimelines()` 를 부른다. 위젯은 파일이 없으면 "앱에서 캐릭터를 만들어 주세요" 자리 표시를 그린다.
 - 캘린더 일정은 저장소에 넣지 않는다. 위젯 안의 `MockCalendarProvider` 가 가짜 일정을 준다 [확정].
 - 무료 서명에서 App Group 이 실기기에서 되는지는 [미확인]. 안 되면 위젯이 서버의 자산 주소에서 PNG 를 직접 받는다(계약 3절의 대안).
