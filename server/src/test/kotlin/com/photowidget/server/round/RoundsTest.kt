@@ -256,6 +256,29 @@ class RoundsTest(
     }
 
     @Test
+    fun `시간 초과·지원 안 되는 입력은 재시도하지 않는다 (호출 3번)`() {
+        for (msg in listOf("timeout", "unsupported input")) {
+            provider.reset()
+            provider.onGenerate = { ImageResult.Failed(msg) }
+            val (sid, pid) = ready()
+            val (_, body) = runRound(sid, pid)
+            assertEquals("FAILED", read(body, "$.status"))
+            assertEquals(3, provider.calls.get(), msg)
+        }
+    }
+
+    @Test
+    fun `HEIC 사진으로 라운드를 시작하면 409 이고 공급자 호출·차감 없음`() {
+        val sid = newSession()
+        val pid = read(mvc.perform(multipart("/api/sessions/$sid/photos")
+            .file(MockMultipartFile("file", "a.heic", "image/heic", com.photowidget.server.TestImages.heic(400L to 300L)))
+            .param("consent", "true")).andExpect(status().isCreated).text(), "$.photoId") as String
+        saveSurvey(sid)
+        startRound(sid, pid).andExpect(status().isConflict).andExpect(jsonPath("$.error.code").value("INVALID_STATE"))
+        assertEquals(0, provider.calls.get())
+    }
+
+    @Test
     fun `전부 안전 거부면 차감 0 REJECTED 이고 재시도 없음`() {
         provider.onGenerate = { ImageResult.Rejected() }
         val (sid, pid) = ready()

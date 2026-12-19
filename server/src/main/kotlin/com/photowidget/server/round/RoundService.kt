@@ -5,6 +5,7 @@ import com.photowidget.server.quota.DailyImageLimit
 import com.photowidget.server.quota.QuotaPolicy
 import com.photowidget.server.quota.QuotaStore
 import com.photowidget.server.session.SessionRepository
+import com.photowidget.server.storage.ImageFormat
 import com.photowidget.server.web.ApiException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.PlatformTransactionManager
@@ -29,6 +30,7 @@ class RoundService(
     private val quotas: QuotaStore,
     private val daily: DailyImageLimit,
     private val runner: RoundRunner,
+    private val files: com.photowidget.server.storage.FileStore,
     private val clock: Clock,
     txManager: PlatformTransactionManager,
 ) {
@@ -46,6 +48,10 @@ class RoundService(
             val photoId = body.photoId?.takeIf { it.isNotBlank() } ?: throw ApiException.invalid("사진을 골라 주세요.", "photoId")
             sessions.findSurvey(sessionId) ?: throw ApiException.invalidState("먼저 설문을 저장해 주세요.")
             if (photoId !in sessions.photoIds(sessionId)) throw ApiException.notFound("사진을 찾을 수 없어요.")
+            // 이미지 공급자는 HEIC 를 받지 않는다(OpenAI 문서: PNG·JPEG·WebP). 비용·하루 상한을 쓰기 전에 거절한다.
+            if (files.readPhoto(photoId)?.format == ImageFormat.HEIC) {
+                throw ApiException.invalidState("HEIC 사진은 아직 캐릭터로 만들 수 없어요. JPG 나 PNG 로 올려 주세요.")
+            }
             repo.activeRoundId(sessionId)?.let { throw ApiException.jobInProgress(it) }
             if (!QuotaPolicy.roundAllowed(quotas.of(sessionId).roundsUsed)) throw ApiException.quotaExceeded("round")
             if (daily.remaining() < QuotaPolicy.IMAGE_CALLS_PER_ROUND_MAX) throw ApiException.dailyLimitReached()

@@ -21,6 +21,9 @@ import java.util.concurrent.CompletableFuture
 
 private enum class Outcome { SUCCESS, FAILED, REJECTED }
 
+/** 재시도하지 않는 실패 메시지(공급자 구현이 쓰는 값). */
+private val NO_RETRY = setOf("timeout", "unsupported input")
+
 fun mimeOf(f: ImageFormat) = when (f) {
     ImageFormat.JPEG -> "image/jpeg"
     ImageFormat.PNG -> "image/png"
@@ -74,20 +77,27 @@ class RoundRunner(
         repo.saveBrief(roundId, brief.briefJson, brief.palette)
 
         val outcomes = repo.candidates(roundId).mapIndexed { i, c ->
-            CompletableFuture.supplyAsync({ runCandidate(c.id, brief.prompts[i % brief.prompts.size], photo) }, exec.workers)
+            CompletableFuture.supplyAsync({ runCandidate(roundId, c.id, brief.prompts[i % brief.prompts.size], photo) }, exec.workers)
         }.map { it.join() }
         finish(round, outcomes)
     }
 
-    /** 장당 실패는 1회 재시도, 안전 거부는 재시도 없음. 끝나는 대로 후보 상태를 저장한다. */
-    private fun runCandidate(candidateId: String, prompt: String, photo: StoredPhoto): Outcome {
+    /**
+     * 장당 실패는 1회 재시도, 안전 거부는 재시도 없음. 끝나는 대로 후보 상태를 저장한다.
+     * 재시도하지 않는 경우(비용 방어): 시간 초과(같은 요청이 또 느릴 가능성이 높다), 지원하지 않는 입력,
+     * 그리고 라운드가 이미 닫혔을 때(작업 시간 초과로 FAILED — 결과가 버려질 호출을 내지 않는다).
+     */
+    private fun runCandidate(roundId: String, candidateId: String, prompt: String, photo: StoredPhoto): Outcome {
         fun attempt(): ImageResult = try {
             images.generate(prompt, photo.bytes, mimeOf(photo.format))
         } catch (e: Exception) {
             ImageResult.Failed(e.javaClass.name)
         }
         var result = attempt()
-        if (result is ImageResult.Failed) result = attempt()
+        val first = result
+        if (first is ImageResult.Failed && first.message !in NO_RETRY && repo.findRound(roundId)?.status == JobStatus.RUNNING) {
+            result = attempt()
+        }
         return when (result) {
             is ImageResult.Success ->
                 if (hasAlphaChannel(result.png)) {
