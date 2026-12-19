@@ -1,0 +1,8 @@
+# __HOST__ 는 deploy.sh 가 고정 IP 로 만든 <ip-대시>.sslip.io 로 바꿔 올린다.
+# 접속 로그(access log)를 켜지 않는다: Caddy 는 기본이 꺼짐이라 쿼리·헤더(접근 코드 포함)가 남지 않는다.
+__HOST__ {
+	request_body {
+		max_size 16MB
+	}
+	reverse_proxy localhost:8080
+}
