@@ -25,13 +25,12 @@ struct HomeAdjustView: View {
                 slider("세로 위치", value: d.characterLayout.offsetY, range: AdjustLogic.offsetRange, shown: String(format: "%+.0f%%", d.characterLayout.offsetY * 100)) { v in
                     model.adjust(save: false) { AdjustLogic.setOffset(y: v, in: &$0) }
                 }
-                Text("배경색").font(.subheadline).foregroundStyle(.secondary)
-                chips
+                CardField("배경색") { chips }
                 slider("밝기", value: level, range: 0...1, shown: "") { v in
                     level = v
                     model.adjust(save: false) { AdjustLogic.setBackground(base: base, level: v, in: &$0) }
                 }
-                Button("원래대로") { reset() }.buttonStyle(.bordered).frame(maxWidth: .infinity)
+                Button { reset() } label: { Text("원래대로").frame(maxWidth: .infinity) }.buttonStyle(.bordered).controlSize(.large)
             }
             .id("adjust")
         }
@@ -57,8 +56,7 @@ struct HomeAdjustView: View {
     }
 
     private func slider(_ title: String, value: Double, range: ClosedRange<Double>, shown: String, set: @escaping (Double) -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack { Text(title).font(.subheadline); Spacer(); Text(shown).font(.footnote.monospacedDigit()).foregroundStyle(.secondary) }
+        CardField(title, trailing: shown.isEmpty ? nil : shown) {
             Slider(value: Binding(get: { value }, set: set), in: range) { editing in
                 if !editing { model.flush() }
             }

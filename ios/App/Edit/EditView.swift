@@ -4,14 +4,16 @@ import SwiftUI
 struct EditView: View {
     @Bindable var model: EditModel
     @FocusState private var focused: Bool
+    var scrollTarget: String?   // 스크린샷용: 이 id 위치로 스크롤
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 hero
                 versionStrip
                 if model.comparing { compareSection }
-                commentSection
+                commentSection.id("comment")
                 if let m = model.message { Text(m).font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
                 if let n = model.notice {
                     Label(n, systemImage: "info.circle").font(.callout).foregroundStyle(.blue)
@@ -21,8 +23,12 @@ struct EditView: View {
             .padding(16)
         }
         .scrollDismissesKeyboard(.interactively)
-        .task { await model.load() }
+        .task {
+            await model.load()
+            if let t = scrollTarget { try? await Task.sleep(nanoseconds: 500_000_000); proxy.scrollTo(t, anchor: .top) }
+        }
         .onDisappear { model.stopPolling() }
+        }
     }
 
     // MARK: 크게 보기
@@ -148,18 +154,15 @@ struct EditView: View {
     private var commentSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("어떻게 고칠까요?").font(.headline)
-            TextField("예: 꼭지에 빨간 리본을 달아 줘", text: $model.instruction, axis: .vertical)
-                .lineLimit(2...5).textFieldStyle(.roundedBorder).focused($focused)
-                .onChange(of: model.instruction) { _, _ in model.limitLength() }
-                .disabled(model.running)
-            HStack {
-                Spacer()
-                Text("\(model.instruction.count)/\(EditModel.maxLength)").font(.caption).foregroundStyle(.secondary)
+            CardField("요청", trailing: "\(model.instruction.count)/\(EditModel.maxLength)") {
+                TextField("예: 꼭지에 빨간 리본을 달아 줘", text: $model.instruction, axis: .vertical)
+                    .lineLimit(2...5).focused($focused)
+                    .onChange(of: model.instruction) { _, _ in model.limitLength() }
+                    .disabled(model.running)
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], alignment: .leading, spacing: 8) {
+            WrapLayout(spacing: 8) {
                 ForEach(EditModel.chips, id: \.self) { chip in
-                    Button { model.addChip(chip) } label: { Text(chip).frame(maxWidth: .infinity) }
-                        .buttonStyle(.bordered).disabled(model.running)
+                    CardChip(title: chip) { model.addChip(chip) }.disabled(model.running)
                 }
             }
             Button { focused = false; Task { await model.submit() } } label: {
