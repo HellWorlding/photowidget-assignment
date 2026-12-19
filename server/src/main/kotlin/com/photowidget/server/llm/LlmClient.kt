@@ -25,6 +25,8 @@ class LlmSettings(
     @Value("\${app.llm.response-timeout-sec:60}") val responseTimeoutSec: Long,
     /** Brief 는 라운드 작업(90초) 안에서 돈다. 이 시간을 넘으면 기본 Brief 로 대체해야 이미지에 시간이 남는다. */
     @Value("\${app.llm.brief-timeout-sec:40}") val briefTimeoutSec: Long,
+    /** 분류기는 설문 저장 한 번에 최대 3번 직렬로 돈다. 앱 요청 시간 초과(60초) 안에 끝나도록 짧게 둔다. 넘으면 fail-closed(502). */
+    @Value("\${app.llm.classifier-timeout-sec:15}") val classifierTimeoutSec: Long,
 )
 
 data class LlmUsage(val inputTokens: Int, val outputTokens: Int)

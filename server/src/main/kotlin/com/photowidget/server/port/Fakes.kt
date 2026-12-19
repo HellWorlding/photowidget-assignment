@@ -39,7 +39,8 @@ class FakeBriefGenerator : BriefGenerator {
     }
 
     override fun planEdit(briefJson: String, instruction: String) =
-        EditPlan("$instruction Keep everything else identical: face, proportions, style, colors, transparent background.")
+        EditPlan("$instruction Keep everything else identical: face, proportions, style, colors, transparent background. " +
+                "Avoid: ${BASE_NEGATIVES.joinToString(", ")}.")
 }
 
 /**

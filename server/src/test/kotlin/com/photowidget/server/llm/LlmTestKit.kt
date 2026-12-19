@@ -70,8 +70,8 @@ object LlmKit {
         return DailyLlmLimit(JdbcClient.create(ds), clock, max)
     }
 
-    fun settings(base: String, responseTimeoutSec: Long = 5, briefTimeoutSec: Long = 5) = LlmSettings(
-        base, "2026-10-21", "claude-sonnet-5-5", "claude-haiku-5-5", 2, responseTimeoutSec, briefTimeoutSec,
+    fun settings(base: String, responseTimeoutSec: Long = 5, briefTimeoutSec: Long = 5, classifierTimeoutSec: Long = 5) = LlmSettings(
+        base, "2026-10-21", "claude-sonnet-5-5", "claude-haiku-5-5", 2, responseTimeoutSec, briefTimeoutSec, classifierTimeoutSec,
     )
 
     fun client(fake: FakeAnthropic, max: Int = 300, key: String = TEST_KEY, responseTimeoutSec: Long = 5, briefTimeoutSec: Long = 5): Triple<LlmClient, LlmSettings, DailyLlmLimit> {

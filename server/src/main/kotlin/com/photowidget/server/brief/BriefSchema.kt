@@ -104,5 +104,7 @@ fun validateEdit(root: JsonNode): com.photowidget.server.port.EditPlan? {
     val keepNode = root.path("keep")
     if (!keepNode.isArray) return null
     val keep = keepNode.values().mapNotNull { k -> clean(k.takeIf { it.isString }?.asString("")) }.take(8).ifEmpty { DEFAULT_KEEP }
-    return com.photowidget.server.port.EditPlan("$instruction Keep everything else identical: ${keep.joinToString(", ")}.", layoutOnly)
+    return com.photowidget.server.port.EditPlan(
+        "$instruction Keep everything else identical: ${keep.joinToString(", ")}. Avoid: ${BASE_NEGATIVES.joinToString(", ")}.", layoutOnly,
+    )
 }

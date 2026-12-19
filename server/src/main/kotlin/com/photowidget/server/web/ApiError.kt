@@ -39,6 +39,12 @@ class ApiException(
             mapOf("reason" to reason),
         )
 
+        /** 사진 분석 모델이 사진을 거부했다(계약 2.2). 사진은 저장하지 않는다. */
+        fun photoRefused() = ApiException(
+            HttpStatus.UNPROCESSABLE_CONTENT, "SAFETY_REJECTED", "이 사진으로는 만들 수 없어요. 다른 사진을 올려 주세요.",
+            mapOf("reason" to "provider"),
+        )
+
         fun unauthorized() = ApiException(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "접근 코드가 필요해요.")
 
         fun forbidden() = ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "이 기능을 쓸 권한이 없어요.")

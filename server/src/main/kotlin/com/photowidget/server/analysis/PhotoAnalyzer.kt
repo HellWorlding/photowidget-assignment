@@ -15,8 +15,8 @@ data class Suggested(val style: String, val mood: String)
 
 interface PhotoAnalyzer {
     /**
-     * 분석 결과. 분석을 못 했거나(실패·시간 초과·거부·HEIC) 꺼져 있으면 null — 업로드는 계속된다.
-     * 하루 호출 상한이면 `429 DAILY_LIMIT_REACHED` 를 던진다.
+     * 분석 결과. 분석을 못 했거나(실패·시간 초과·HEIC) 꺼져 있으면 null — 업로드는 계속된다.
+     * 공급자가 사진을 거부(refusal)하면 `422 SAFETY_REJECTED`(provider), 하루 호출 상한이면 `429 DAILY_LIMIT_REACHED` 를 던진다.
      */
     fun analyze(photo: ByteArray, format: ImageFormat): PhotoAnalysis?
 }

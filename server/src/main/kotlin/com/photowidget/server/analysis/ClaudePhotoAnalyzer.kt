@@ -56,7 +56,8 @@ class ClaudePhotoAnalyzer(private val llm: LlmClient, private val settings: LlmS
         )
         return when (val r = llm.call(req)) {
             is LlmResult.Capped -> throw ApiException.dailyLimitReached()
-            is LlmResult.Refused, is LlmResult.Failed -> null
+            is LlmResult.Refused -> throw ApiException.photoRefused()
+            is LlmResult.Failed -> null
             is LlmResult.Ok -> try { validate(mapper.readTree(r.text)) } catch (e: Exception) {
                 log.warn("analysis 검증 실패")
                 null
