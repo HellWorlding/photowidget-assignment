@@ -26,3 +26,9 @@ xcodebuild -scheme CharacterWidget -destination 'platform=iOS Simulator,id=<시�
 템플릿 렌더 PNG 다시 만들기: `TEST_RUNNER_WIDGET_RENDER_DIR=<폴더> xcodebuild test …` (환경변수가 없으면 렌더 테스트는 건너뛴다). 템플릿 뷰와 D-day 계산은 `Shared/` 에 있어 앱의 위젯 미리보기도 같은 뷰를 쓴다.
 
 자동으로 확인한 것은 앱 화면과 위젯 익스텐션의 앱 임베드뿐이다. 홈 화면에서 위젯이 그려지는 것은 아직 확인하지 못했다. 실기기도 확인하지 못했다.
+
+## 로컬 서버에 붙여 실행하기
+1. 서버: `cd server && ./gradlew bootRun --args='--app.security.access-code=<임의 값>'` (가짜 이미지 공급자, 포트 8080).
+2. `ios/Local.xcconfig` 에 `API_BASE_URL = http:/$()/localhost:8080` 과 `DEMO_ACCESS_CODE = <같은 값>` 두 줄을 쓰고 다시 빌드한다.
+3. 시뮬레이터에서 실행 인자 `-liveApi` 로 연다. 시뮬레이터의 localhost 는 ATS 예외 없이 열렸다. 실기기는 Mac 의 LAN 주소를 쓰는데 `http` 라 ATS 가 막을 수 있다(확인 못 함).
+4. 화면을 누르는 자동 확인: `TEST_RUNNER_LIVE_E2E=1 xcodebuild test …` (`UITests/LiveFlowUITests.swift`, 서버가 떠 있어야 하며 앱을 지운 상태에서 시작).

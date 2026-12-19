@@ -71,10 +71,21 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).tests
         GENERATE_INFOPLIST_FILE: YES
+  CharacterWidgetUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: CharacterWidget
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).uitests
+        GENERATE_INFOPLIST_FILE: YES
 schemes:
   CharacterWidget:
     build:
       targets:
         CharacterWidget: all
     test:
-      targets: [CharacterWidgetTests]
+      targets: [CharacterWidgetTests, CharacterWidgetUITests]
