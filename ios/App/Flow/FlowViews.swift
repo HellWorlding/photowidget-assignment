@@ -88,6 +88,15 @@ struct PhotoStepView: View {
                 }
             }
             .frame(maxHeight: 320)
+            if let n = model.photoNotice {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "person.crop.circle.badge.xmark").foregroundStyle(.red)
+                    Text("\(n)\n다른 사진을 골라 주세요.").font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(12).background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityElement(children: .combine)
+            }
             PhotosPicker(selection: $item, matching: .images) {
                 Label("사진 앱에서 고르기", systemImage: "photo.on.rectangle").frame(maxWidth: .infinity)
             }
@@ -124,6 +133,10 @@ struct SurveyView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 Text("어떤 캐릭터를 원하세요?").font(.title2.bold())
+                if let hint = model.surveyHint {
+                    Label(hint, systemImage: "wand.and.stars").font(.callout).foregroundStyle(.tint)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Section_(title: "만들 위젯") {
                     HStack { ForEach(widgetNames, id: \.0) { k, name in
                         ChipButton(title: name, isOn: model.survey.widgets.contains(k)) { toggle(k) }

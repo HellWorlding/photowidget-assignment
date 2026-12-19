@@ -35,6 +35,8 @@ actor FakeApi: CharacterApi {
     private var editKeys: [String: EditStarted] = [:]
     private let now: @Sendable () -> Date
     private var failAll = false
+    private var person = false
+    private var analysis = false
     private var counter = 0
     private var sessions: [String: FakeSession] = [:]
     private var rounds: [String: FakeRound] = [:]
@@ -52,6 +54,10 @@ actor FakeApi: CharacterApi {
 
     /// 실패 흉내 스위치: 켜면 이후 시작하는 라운드는 전부 실패(차감 없음).
     func setFailAll(_ on: Bool) { failAll = on }
+    /// 사람 사진 흉내: 켜면 업로드가 `422 PERSON_NOT_SUPPORTED`.
+    func setPerson(_ on: Bool) { person = on }
+    /// 사진 분석 흉내: 켜면 업로드 응답에 `analysis` 를 채운다.
+    func setAnalysis(_ on: Bool) { analysis = on }
 
     // MARK: CharacterApi
 
@@ -67,9 +73,15 @@ actor FakeApi: CharacterApi {
         guard data.count <= 10 * 1024 * 1024 else {
             throw ApiError(status: 413, code: "FILE_TOO_LARGE", message: "사진은 10MB 까지 올릴 수 있어요.", detail: ["maxBytes": .number(10485760)])
         }
+        if person {
+            throw ApiError(status: 422, code: "PERSON_NOT_SUPPORTED",
+                           message: "사람이 찍힌 사진은 아직 캐릭터로 만들 수 없어요. 사물·식물·반려동물 사진을 올려 주세요.", detail: nil)
+        }
         let id = nextId("pho")
         sessions[sessionId]!.photos.append(id)
-        return PhotoUploaded(photoId: id)
+        let found = analysis ? PhotoAnalysis(subject: "주황 파프리카", subjectType: "object", dominantColors: ["#E8571E", "#5E8C3A"],
+                                             suggested: .init(style: "watercolor", mood: "cozy"), containsPerson: false) : nil
+        return PhotoUploaded(photoId: id, analysis: found)
     }
 
     func saveSurvey(sessionId: String, survey: Survey) async throws -> Survey {

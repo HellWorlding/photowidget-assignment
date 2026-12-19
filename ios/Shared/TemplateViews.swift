@@ -113,20 +113,13 @@ struct DDayTemplate: View {
 
 struct CalendarTemplate: View {
     let input: TemplateInput, data: WidgetData, c: TemplateColors
-    private var weekday: String {
-        let f = DateFormatter(); f.locale = Locale(identifier: "ko_KR"); f.dateFormat = "EEEE"
-        return f.string(from: input.now)
-    }
     var body: some View {
-        let day = Calendar.current.component(.day, from: input.now)
         ThirdsRow(characterFirst: false) {
             CharacterSlot(png: input.png, layout: data.characterLayout, alignment: .bottom)
         } info: {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text("\(day)").font(.system(size: 34, weight: .bold)).foregroundStyle(c.accent)
-                    Text(weekday).font(.subheadline.bold()).foregroundStyle(c.text)
-                }
+                Text(WidgetLogic.dateLabel(input.now)).font(.system(size: 22, weight: .bold))
+                    .lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(c.accent)
                 ForEach(input.events.prefix(3)) { e in
                     HStack(spacing: 6) {
                         Text(e.time).font(.caption.monospacedDigit()).foregroundStyle(c.sub)

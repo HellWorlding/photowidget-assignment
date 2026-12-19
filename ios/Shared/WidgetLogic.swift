@@ -19,6 +19,14 @@ enum WidgetLogic {
         days > 0 ? "D-\(days)" : (days == 0 ? "D-DAY" : "D+\(-days)")
     }
 
+    /// "12월 19일 (토)" 형식(ko 고정, 로캘·설정과 무관).
+    static func dateLabel(_ date: Date, calendar: Calendar = .current) -> String {
+        let c = calendar.dateComponents([.month, .day, .weekday], from: date)
+        let names = ["일", "월", "화", "수", "목", "금", "토"]
+        let w = names[((c.weekday ?? 1) - 1 + 7) % 7]
+        return "\(c.month ?? 1)월 \(c.day ?? 1)일 (\(w))"
+    }
+
     static func remainingCount(_ todos: [WidgetData.Todo]) -> Int { todos.filter { !$0.done }.count }
 
     /// 다음 자정(디데이·캘린더 갱신 시점).

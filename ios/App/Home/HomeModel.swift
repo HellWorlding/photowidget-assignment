@@ -10,6 +10,7 @@ final class HomeModel {
     private(set) var png: Data?
     var newTodo = ""
     var showGuide = false
+    var scrollTarget: String?   // 스크린샷용: 이 id 위치로 스크롤
     private(set) var saveError: String?
     private(set) var savedCount = 0   // 지금까지 저장한 횟수(확인용)
 
@@ -59,6 +60,21 @@ final class HomeModel {
     func setDDayTitle(_ title: String) { mutate(delayed: true) { $0.dday.title = title } }
     func setDDayDate(_ date: Date) { mutate { $0.dday.date = HomeLogic.dateString(date) } }
 
+    // MARK: 조정(크기·위치·색조)
+
+    /// 값을 바꿔 미리보기에 바로 반영한다. `save` 가 거짓이면 저장은 나중에(슬라이더에서 손을 뗄 때 `flush`).
+    func adjust(save: Bool, _ change: (inout WidgetData) -> Void) {
+        guard var d = data else { return }
+        change(&d)
+        data = d
+        if save { flush() }
+    }
+
+    /// 캐릭터를 채택했을 때의 배경색(조정 "원래대로" 용). 기록이 없으면 지금 배경.
+    var originalBackground: String {
+        store.flatMap { AdjustLogic.readOriginalBackground(in: $0) } ?? data?.palette.background ?? "#FFFFFF"
+    }
+
     // MARK: 저장
 
     private func mutate(delayed: Bool = false, _ change: (inout WidgetData) -> Void) {
@@ -93,6 +109,16 @@ final class HomeModel {
     }
 
     // MARK: 데모(스크린샷용)
+
+    /// 크기·위치·색조를 바꾼 모습. `-demoScreen home-adjust`.
+    func demoAdjust() {
+        adjust(save: false) {
+            AdjustLogic.setScale(1.3, in: &$0); AdjustLogic.setOffset(x: 0.1, y: -0.1, in: &$0)
+            AdjustLogic.setBackground(base: "#CFE6FA", level: 0.4, in: &$0)
+        }
+        flush()
+        Task { try? await Task.sleep(nanoseconds: 800_000_000); scrollTarget = "adjust" }
+    }
 
     /// 할 일을 몇 개 고친 모습. `-demoScreen home-edit`.
     func demoEdit() {

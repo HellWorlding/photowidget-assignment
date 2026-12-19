@@ -13,11 +13,13 @@ struct HomeView: View {
     var body: some View {
         GeometryReader { geo in
             let scale = (geo.size.width - 32) / Self.medium.width
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     previews(scale: scale)
                     todoSection
                     ddaySection
+                    HomeAdjustView(model: model, scale: scale)
                     Button { model.showGuide = true } label: {
                         Label("홈 화면에 추가하는 법", systemImage: "plus.square.on.square").frame(maxWidth: .infinity)
                     }
@@ -30,6 +32,8 @@ struct HomeView: View {
                 .padding(16)
             }
             .scrollDismissesKeyboard(.interactively)
+            .onChange(of: model.scrollTarget) { _, t in if let t { proxy.scrollTo(t, anchor: .top) } }
+            }
         }
         .sheet(isPresented: $model.showGuide) { GuideSheet() }
         .onChange(of: scenePhase) { _, p in if p != .active { model.flush() } }

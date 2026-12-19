@@ -60,7 +60,8 @@ enum HomeLogic {
             palette: widgetPalette(palette),
             todos: existing?.todos ?? [],
             dday: existing?.dday ?? .init(title: "디데이", date: dateString(week, calendar: calendar)),
-            characterLayout: existing?.characterLayout ?? .init(scale: 1.0, offsetX: 0, offsetY: 0))
+            // 새 캐릭터는 모양이 달라 이전 크기·위치 조정이 맞지 않으므로 초기화한다(팀장 결정). 할 일·디데이는 유지.
+            characterLayout: .init(scale: 1.0, offsetX: 0, offsetY: 0))
     }
 
     /// 채택한 캐릭터를 공유 저장소에 쓴다. 쓴 데이터를 돌려준다.
@@ -69,6 +70,7 @@ enum HomeLogic {
         let data = adopting(palette: palette, existing: store.readData(), now: now)
         try store.writeCharacter(png)
         try store.writeData(data)
+        AdjustLogic.writeOriginalBackground(data.palette.background, in: store)
         return data
     }
 }
