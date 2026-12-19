@@ -22,6 +22,7 @@ final class FlowModel {
     var busy = false
     private(set) var surveyHint: String?    // "사진을 보고 골라 봤어요: …" (analysis 가 있을 때만)
     private(set) var photoNotice: String?   // 사람 사진·안전 거절: 사진 단계에 서버 메시지를 보여 준다
+    var crop = PhotoCrop()                   // 사진 단계의 위치·확대 조정(사진을 새로 고르면 처음으로)
     private(set) var home: HomeModel?
     // 다시 뽑기 요청 입력창(시트)
     var showReroll = false
@@ -63,6 +64,7 @@ final class FlowModel {
     func setPhoto(data: Data) {
         photoData = data
         photoImage = UIImage(data: data)
+        crop = PhotoCrop()
         message = nil
         photoNotice = nil
     }
@@ -137,8 +139,15 @@ final class FlowModel {
     }
 
     /// 사진 올리기 → (다시 뽑기 중이면 바로 라운드, 아니면 설문)
-    func submitPhoto() async {
-        guard let data = photoData else { return }
+    /// cropSide: 사진 단계 정사각형 틀의 한 변(포인트). 주면 틀에 보이는 영역만 잘라 올린다.
+    func submitPhoto(cropSide: CGFloat? = nil) async {
+        guard let original = photoData else { return }
+        var cut: Data?
+        if let side = cropSide, side > 0, let img = photoImage {
+            cut = PhotoCrop.render(img, rect: crop.cropRect(imageSize: img.size, side: side))
+        }
+        let data = cut ?? original
+        let shown = cut.flatMap(UIImage.init(data:)) ?? photoImage
         await run {
             let sid = try await self.ensureSession()
             let up: PhotoUploaded
@@ -153,6 +162,7 @@ final class FlowModel {
             self.photoNotice = nil
             self.photoId = up.photoId
             self.photoData = nil
+            self.photoImage = shown          // 대기 화면 배경도 잘라 올린 사진으로
             if self.rerollWithNewPhoto {
                 // 새 사진을 올렸으면 요청 입력창을 거친다(요청은 다시 뽑기에 필수).
                 self.rerollWithNewPhoto = false

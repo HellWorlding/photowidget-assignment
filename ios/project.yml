@@ -70,6 +70,8 @@ targets:
       - path: App/Edit
       # 카드 스타일(App/Style)은 Home·Edit 뷰가 쓰므로 함께 컴파일한다.
       - path: App/Style
+      # 사진 단계 위치·확대 계산(순수 함수)
+      - path: App/Flow/PhotoCrop.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).tests
