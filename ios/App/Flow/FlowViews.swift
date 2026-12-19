@@ -59,20 +59,28 @@ struct ConsentView: View {
 }
 
 struct PhotoStepView: View {
-    let model: FlowModel
+    @Bindable var model: FlowModel
     @State private var item: PhotosPickerItem?
+    @State private var cropSide: CGFloat = 0
     var body: some View {
         VStack(spacing: 16) {
             Text("캐릭터로 만들 사진을 골라 주세요").font(.title2.bold()).multilineTextAlignment(.center)
-            ZStack {
-                RoundedRectangle(cornerRadius: 20).fill(Color(.secondarySystemBackground))
-                if let img = model.photoImage {
-                    Image(uiImage: img).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 20))
-                } else {
+            if let img = model.photoImage {
+                PhotoCropFrame(image: img, crop: $model.crop, side: $cropSide)
+                HStack {
+                    Label("끌어서 위치, 두 손가락으로 확대", systemImage: "hand.draw")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Button("원래대로") { withAnimation(.snappy) { model.crop = PhotoCrop() } }
+                        .font(.footnote).disabled(model.crop.isIdentity)
+                }
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 20).fill(Color(.secondarySystemBackground))
                     Image(systemName: "photo").font(.system(size: 48)).foregroundStyle(.secondary)
                 }
+                .aspectRatio(1, contentMode: .fit).frame(maxHeight: 320)
             }
-            .frame(maxHeight: 320)
             if let n = model.photoNotice {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: "person.crop.circle.badge.xmark").foregroundStyle(.red)
@@ -89,7 +97,7 @@ struct PhotoStepView: View {
             Button { model.setPhoto(data: SamplePhoto.jpegData()) } label: { Text("샘플 사진 쓰기").frame(maxWidth: .infinity) }
                 .buttonStyle(.bordered).controlSize(.large)
             Spacer(minLength: 0)
-            Button { Task { await model.submitPhoto() } } label: {
+            Button { Task { await model.submitPhoto(cropSide: cropSide) } } label: {
                 Text(model.busy ? "올리는 중…" : "다음").frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent).controlSize(.large).disabled(model.photoImage == nil || model.busy)
@@ -104,6 +112,66 @@ struct PhotoStepView: View {
                     model.message = "사진을 읽지 못했어요. 다른 사진을 골라 주세요."
                 }
             }
+        }
+    }
+}
+
+/// 정사각형 틀: 틀에 보이는 영역이 그대로 서버에 올라간다(PhotoCrop).
+struct PhotoCropFrame: View {
+    let image: UIImage
+    @Binding var crop: PhotoCrop
+    @Binding var side: CGFloat
+    @State private var dragStart: CGSize?   // 끌기 시작 시점의 위치
+    @State private var zoomStart: CGFloat?  // 확대 시작 시점의 배율
+
+    var body: some View {
+        GeometryReader { geo in
+            let s = geo.size.width
+            let base = PhotoCrop.fillScale(imageSize: image.size, side: s)
+            Image(uiImage: image).resizable()
+                .frame(width: image.size.width * base, height: image.size.height * base)
+                .scaleEffect(crop.zoom)
+                .offset(crop.offset)
+                .frame(width: s, height: s)
+                .clipped()
+                .overlay(grid.allowsHitTesting(false))
+                .contentShape(Rectangle())
+                .gesture(SimultaneousGesture(
+                    DragGesture(minimumDistance: 0).onChanged { v in
+                        let b = dragStart ?? crop.offset; if dragStart == nil { dragStart = b }
+                        crop = PhotoCrop(zoom: crop.zoom, offset: CGSize(width: b.width + v.translation.width,
+                                                                         height: b.height + v.translation.height))
+                            .clamped(imageSize: image.size, side: s)
+                    }.onEnded { _ in dragStart = nil },
+                    MagnifyGesture().onChanged { v in
+                        let b = zoomStart ?? crop.zoom; if zoomStart == nil { zoomStart = b }
+                        crop = PhotoCrop(zoom: b * v.magnification, offset: crop.offset)
+                            .clamped(imageSize: image.size, side: s)
+                    }.onEnded { _ in zoomStart = nil }
+                ))
+                .onAppear { side = s }
+                .onChange(of: s) { _, n in side = n }
+        }
+        .aspectRatio(1, contentMode: .fit)
+        .frame(maxHeight: 320)
+        .clipShape(RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color(.separator), lineWidth: 1))
+        .accessibilityElement()
+        .accessibilityLabel("고른 사진. 끌어서 위치, 두 손가락으로 확대")
+        .accessibilityIdentifier("photoCropFrame")
+    }
+
+    /// 3등분 안내선
+    private var grid: some View {
+        GeometryReader { g in
+            Path { p in
+                for i in 1...2 {
+                    let x = g.size.width * CGFloat(i) / 3, y = g.size.height * CGFloat(i) / 3
+                    p.move(to: CGPoint(x: x, y: 0)); p.addLine(to: CGPoint(x: x, y: g.size.height))
+                    p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: g.size.width, y: y))
+                }
+            }
+            .stroke(Color.white.opacity(0.45), lineWidth: 0.5)
         }
     }
 }
