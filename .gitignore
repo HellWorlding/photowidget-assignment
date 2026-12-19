@@ -33,3 +33,7 @@ logs/raw/
 
 # 제출용 묶음은 올린다. 영상은 GitHub 파일 한도(100MB)를 넘어 따로 낸다
 /submission/video/
+
+# Codex 작업 지침(하네스 사본)은 올리지 않는다
+AGENTS.md
+.codex/
