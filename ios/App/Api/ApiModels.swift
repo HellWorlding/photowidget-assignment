@@ -35,6 +35,17 @@ struct SessionCreated: Codable, Equatable {
 
 struct PhotoUploaded: Codable, Equatable {
     var photoId: String
+    var analysis: PhotoAnalysis? = nil   // 서버가 사진을 분석했을 때만(계약 2.2). 없으면 null.
+}
+
+/// 업로드 응답의 사진 분석(계약 2.2). 값이 enum 밖이어도 디코딩은 통과시키고, 쓰는 쪽(`SurveyHint`)이 걸러낸다.
+struct PhotoAnalysis: Codable, Equatable {
+    struct Suggested: Codable, Equatable { var style: String; var mood: String }
+    var subject: String
+    var subjectType: String
+    var dominantColors: [String]
+    var suggested: Suggested
+    var containsPerson: Bool
 }
 
 enum WidgetKind: String, Codable, CaseIterable { case todo, dday, calendar }

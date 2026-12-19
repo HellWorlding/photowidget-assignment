@@ -60,6 +60,8 @@ enum FlowEnvironment {
         let fast = ["candidates", "exhausted", "selected"].contains(demoScreen ?? "") || (demoScreen ?? "").hasPrefix("home")
         let api = FakeApi(delays: fast ? [0.2, 0.3, 0.4] : [2, 3.5, 5])
         if args.contains("-fakeFail") { Task { await api.setFailAll(true) } }
+        if args.contains("-fakePerson") || demoScreen == "photo-person" { Task { await api.setPerson(true) } }
+        if args.contains("-fakeAnalysis") || demoScreen == "survey-auto" { Task { await api.setAnalysis(true) } }
         return api
     }
 

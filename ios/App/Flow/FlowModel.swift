@@ -20,6 +20,8 @@ final class FlowModel {
     var message: String?
     var fieldErrors: [String: String] = [:]   // styleText / moodText / comment → 서버 메시지
     var busy = false
+    private(set) var surveyHint: String?    // "사진을 보고 골라 봤어요: …" (analysis 가 있을 때만)
+    private(set) var photoNotice: String?   // 사람 사진·안전 거절: 사진 단계에 서버 메시지를 보여 준다
     private(set) var home: HomeModel?
 
     private let api: CharacterApi
@@ -56,6 +58,7 @@ final class FlowModel {
         photoData = data
         photoImage = UIImage(data: data)
         message = nil
+        photoNotice = nil
     }
 
     func backToPhoto(forReroll: Bool) {
@@ -111,13 +114,25 @@ final class FlowModel {
         guard let data = photoData else { return }
         await run {
             let sid = try await self.ensureSession()
-            let up = try await self.api.uploadPhoto(sessionId: sid, data: data, filename: "photo.jpg", mimeType: "image/jpeg")
+            let up: PhotoUploaded
+            do {
+                up = try await self.api.uploadPhoto(sessionId: sid, data: data, filename: "photo.jpg", mimeType: "image/jpeg")
+            } catch {
+                guard let notice = PhotoRejection.notice(for: error) else { throw error }
+                self.photoNotice = notice          // 이 사진은 못 쓴다: 지우고 다른 사진을 고르게 한다
+                self.photoData = nil; self.photoImage = nil
+                return
+            }
+            self.photoNotice = nil
             self.photoId = up.photoId
             self.photoData = nil
             if self.rerollWithNewPhoto {
                 self.rerollWithNewPhoto = false
                 try await self.beginRound()
             } else {
+                if let r = SurveyHint.apply(up.analysis, to: self.survey) {
+                    self.survey = r.survey; self.surveyHint = r.note
+                } else { self.surveyHint = nil }
                 self.step = .survey
             }
         }
@@ -180,6 +195,7 @@ final class FlowModel {
         forgetSession()
         photoImage = nil; photoData = nil; photoId = nil; round = nil; images = [:]
         quota = nil; chosenImage = nil; selectedCandidateId = nil; message = nil
+        surveyHint = nil; photoNotice = nil
         step = .entry
     }
 
@@ -283,6 +299,10 @@ final class FlowModel {
         case "consent": step = .consent
         case "photo": setPhoto(data: sample); step = .photo
         case "survey": setPhoto(data: sample); survey.comment = ""; step = .survey
+        case "survey-auto", "photo-person":
+            setPhoto(data: sample)
+            step = .photo
+            await submitPhoto()   // 가짜 서버가 analysis 를 주거나 사람 사진으로 거절한다
         case "survey-custom":
             setPhoto(data: sample); step = .survey
             survey.style = .custom; survey.styleText = "크레파스 낙서"
@@ -290,7 +310,7 @@ final class FlowModel {
             setPhoto(data: sample); step = .survey
             survey.style = .custom; survey.styleText = "거부될 만화 캐릭터"
             await submitSurvey()
-        case "waiting", "candidates", "exhausted", "selected", "home", "home-edit", "home-guide":
+        case "waiting", "candidates", "exhausted", "selected", "home", "home-edit", "home-adjust", "home-guide":
             setPhoto(data: sample)
             await submitPhoto2(sample)
             if name == "waiting" { return }
@@ -306,6 +326,7 @@ final class FlowModel {
             if name.hasPrefix("home") {
                 await goHome()
                 if name == "home-edit" { home?.demoEdit() }
+                if name == "home-adjust" { home?.demoAdjust() }
                 if name == "home-guide" { home?.showGuide = true }
             }
         default: step = .entry
