@@ -1,0 +1,82 @@
+package com.photowidget.server.round
+
+import com.photowidget.server.job.JobStatus
+import com.photowidget.server.quota.QuotaPolicy
+import com.photowidget.server.quota.QuotaStore
+import com.photowidget.server.session.SessionRepository
+import com.photowidget.server.web.ApiException
+import org.springframework.stereotype.Service
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
+import java.time.Clock
+import java.time.temporal.ChronoUnit
+
+const val MAX_KEY_LENGTH = 100
+
+/** Idempotency-Key 헤더 검사(계약 1.4). 없거나 비었거나 너무 길면 400. */
+fun requireKey(key: String?): String {
+    if (key.isNullOrBlank() || key.length > MAX_KEY_LENGTH) {
+        throw ApiException.invalid("요청을 다시 보내 주세요.", "Idempotency-Key")
+    }
+    return key
+}
+
+@Service
+class RoundService(
+    private val repo: RoundRepository,
+    private val sessions: SessionRepository,
+    private val quotas: QuotaStore,
+    private val runner: RoundRunner,
+    private val clock: Clock,
+    txManager: PlatformTransactionManager,
+) {
+    private val tx = TransactionTemplate(txManager)
+    private val lock = Any()
+
+    private fun now() = clock.instant().truncatedTo(ChronoUnit.SECONDS).toString()
+
+    /** 계약 2.4. 검사 순서: 세션 → 키 → 같은 키 → 본문 → 설문 → 사진 → 진행 중 → 횟수. */
+    fun start(sessionId: String, keyHeader: String?, body: StartRoundRequest): RoundStarted {
+        sessions.findSession(sessionId) ?: throw ApiException.notFound("세션을 찾을 수 없어요.")
+        val key = requireKey(keyHeader)
+        val created = synchronized(lock) {
+            repo.findRoundByKey(sessionId, key)?.let { return RoundStarted(it.id, JobStatus.PENDING, quotas.of(sessionId)) }
+            val photoId = body.photoId?.takeIf { it.isNotBlank() } ?: throw ApiException.invalid("사진을 골라 주세요.", "photoId")
+            sessions.findSurvey(sessionId) ?: throw ApiException.invalidState("먼저 설문을 저장해 주세요.")
+            if (photoId !in sessions.photoIds(sessionId)) throw ApiException.notFound("사진을 찾을 수 없어요.")
+            repo.activeRoundId(sessionId)?.let { throw ApiException.jobInProgress(it) }
+            if (!QuotaPolicy.roundAllowed(quotas.of(sessionId).roundsUsed)) throw ApiException.quotaExceeded("round")
+            val id = sessions.newId("rnd")
+            tx.executeWithoutResult {
+                repo.insertRound(id, sessionId, photoId, key, now(), List(QuotaPolicy.CANDIDATES_PER_ROUND) { sessions.newId("can") })
+            }
+            id
+        }
+        runner.launch(created)
+        return RoundStarted(created, JobStatus.PENDING, quotas.of(sessionId))
+    }
+
+    /** 계약 2.5. 후보가 하나도 못 나온 라운드(FAILED·REJECTED)는 candidates 를 비워 준다. */
+    fun view(roundId: String): RoundView {
+        val r = repo.findRound(roundId) ?: throw ApiException.notFound("작업을 찾을 수 없어요.")
+        val candidates = if (r.status == JobStatus.FAILED || r.status == JobStatus.REJECTED) emptyList() else
+            repo.candidates(roundId).map { CandidateView(it.id, it.status, assetUrl(it.assetId)) }
+        return RoundView(r.id, r.sessionId, r.photoId, r.status, candidates, errorInfo(r.errorCode, false), quotas.of(r.sessionId))
+    }
+
+    /** 계약 2.6. 끝난(SUCCEEDED) 라운드의 성공한 후보만 고를 수 있다. 다시 고르면 새 캐릭터다. */
+    fun select(sessionId: String, body: SelectionRequest): CharacterView {
+        sessions.findSession(sessionId) ?: throw ApiException.notFound("세션을 찾을 수 없어요.")
+        val candidateId = body.candidateId?.takeIf { it.isNotBlank() } ?: throw ApiException.invalid("후보를 골라 주세요.", "candidateId")
+        val cand = repo.findCandidate(candidateId)
+        val round = cand?.let { repo.findRound(it.roundId) }
+        if (cand == null || round == null || round.sessionId != sessionId) throw ApiException.notFound("후보를 찾을 수 없어요.")
+        val assetId = cand.assetId
+        if (cand.status != JobStatus.SUCCEEDED || round.status != JobStatus.SUCCEEDED || assetId == null || round.palette == null) {
+            throw ApiException.invalidState("아직 고를 수 없는 후보예요.")
+        }
+        val id = sessions.newId("chr")
+        tx.executeWithoutResult { repo.insertCharacter(id, sessionId, candidateId, assetId, round.palette, now()) }
+        return CharacterService.view(repo, repo.findCharacter(id)!!)
+    }
+}

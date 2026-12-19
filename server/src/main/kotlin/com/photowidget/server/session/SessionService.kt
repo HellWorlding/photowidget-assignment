@@ -1,5 +1,7 @@
 package com.photowidget.server.session
 
+import com.photowidget.server.quota.QuotaStore
+import com.photowidget.server.round.RoundRepository
 import com.photowidget.server.storage.FileStore
 import com.photowidget.server.storage.ImageSniffer
 import com.photowidget.server.web.ApiException
@@ -20,7 +22,12 @@ data class SessionView(
 )
 
 @Service
-class SessionService(private val repo: SessionRepository, private val files: FileStore) {
+class SessionService(
+    private val repo: SessionRepository,
+    private val files: FileStore,
+    private val quotas: QuotaStore,
+    private val rounds: RoundRepository,
+) {
     private fun now() = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString()
 
     fun create(): SessionRecord =
@@ -51,7 +58,8 @@ class SessionService(private val repo: SessionRepository, private val files: Fil
         val s = require(sessionId)
         return SessionView(
             s.id, s.createdAt, repo.photoIds(s.id).map { mapOf("photoId" to it) },
-            repo.findSurvey(s.id), emptyList(), null, null, Quota.fresh(),
+            repo.findSurvey(s.id), rounds.roundSummaries(s.id), rounds.activeJob(s.id),
+            rounds.currentCharacterId(s.id), quotas.of(s.id),
         )
     }
 }
