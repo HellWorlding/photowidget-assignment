@@ -28,12 +28,14 @@ class FakesTest {
     }
 
     @Test
-    fun `실패 흉내 - all 은 전부 실패, first 는 홀수 번째만 실패, reject 는 안전 거부`() {
+    fun `실패 흉내 - all 은 전부 실패, first 는 프롬프트별 첫 호출만 실패, reject 는 안전 거부`() {
         assertTrue(FakeImageProvider(failure = "all").edit("p", ByteArray(0)) is ImageResult.Failed)
         val first = FakeImageProvider(failure = "first")
         assertTrue(first.generate("p", ByteArray(0), "m") is ImageResult.Failed)
+        assertTrue(first.generate("q", ByteArray(0), "m") is ImageResult.Failed)
         assertTrue(first.generate("p", ByteArray(0), "m") is ImageResult.Success)
-        assertEquals(2, first.callCount)
+        assertTrue(first.generate("q", ByteArray(0), "m") is ImageResult.Success)
+        assertEquals(4, first.callCount)
         assertTrue(FakeImageProvider(failure = "reject").generate("p", ByteArray(0), "m") is ImageResult.Rejected)
     }
 
