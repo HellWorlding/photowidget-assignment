@@ -54,6 +54,22 @@ struct LiveApi: CharacterApi {
         try await send("GET", "/api/characters/\(characterId)")
     }
 
+    func startEdit(characterId: String, instruction: String, baseVersion: Int, idempotencyKey: String) async throws -> EditStarted {
+        struct Body: Encodable { var instruction: String; var baseVersion: Int }
+        return try await send("POST", "/api/characters/\(characterId)/edits",
+                              body: try JSONEncoder().encode(Body(instruction: instruction, baseVersion: baseVersion)),
+                              headers: ["Idempotency-Key": idempotencyKey])
+    }
+
+    func edit(editId: String) async throws -> EditJob {
+        try await send("GET", "/api/edits/\(editId)")
+    }
+
+    func setAdoptedVersion(characterId: String, version: Int) async throws -> CharacterInfo {
+        try await send("PUT", "/api/characters/\(characterId)/adopted-version",
+                       body: try JSONEncoder().encode(["version": version]))
+    }
+
     func session(sessionId: String) async throws -> SessionInfo {
         try await send("GET", "/api/sessions/\(sessionId)")
     }

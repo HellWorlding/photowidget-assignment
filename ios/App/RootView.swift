@@ -8,7 +8,9 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if ProcessInfo.processInfo.arguments.contains("-seedSample") { seedScreen } else { FlowRootView() }
+            if ProcessInfo.processInfo.arguments.contains("-seedSample") { seedScreen }
+            else if let d = FlowEnvironment.demoScreen, d.hasPrefix("edit") { EditDemoRoot(name: d) }
+            else { FlowRootView() }
         }
     }
 
