@@ -26,9 +26,10 @@
 | 409 | `QUOTA_EXCEEDED` | 라운드 또는 수정 횟수 초과. `detail.kind` = `round` \| `edit` | 없음 |
 | 409 | `JOB_IN_PROGRESS` | 같은 세션에 같은 종류 작업이 진행 중. `detail.jobId` | 없음 |
 | 409 | `INVALID_STATE` | 순서가 맞지 않음(예: 설문 전 라운드, 선택 전 수정) | 없음 |
-| 413 | `FILE_TOO_LARGE` | 사진이 10MB 초과 | 없음 |
+| 413 | `FILE_TOO_LARGE` | 사진이 15MB 초과(멀티파트 단계에서 거절) | 없음 |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | JPG·PNG·HEIC 가 아님 | 없음 |
 | 422 | `SAFETY_REJECTED` | 안전 필터 거부. `detail.reason` = `sexual` \| `violent` \| `hate` \| `real_person` \| `franchise_ip` \| `provider` | 없음 |
+| 422 | `IMAGE_TOO_LARGE` | 사진의 가로나 세로가 8000픽셀 초과(헤더로 판정). `detail.maxPixels` | 없음 |
 | 422 | `PERSON_NOT_SUPPORTED` | 사람이 찍힌 사진은 받지 않는다 [확정]. 사진 분석이 켜져 있을 때만 난다 [예약] | 없음 |
 | 429 | `RATE_LIMITED` | 공급자 속도 제한 | 없음 |
 | 502 | `UPSTREAM_FAILED` | 공급자 호출 실패 | 없음 |
@@ -68,7 +69,7 @@
 ```
 
 ### 2.2 사진 올리기 — `POST /api/sessions/{sessionId}/photos`
-`multipart/form-data`: `file`(JPG·PNG·HEIC, 10MB 이하), `consent`=`true`(업로드 전 고지에 동의했다는 표시. 없거나 false 면 `400`). 한 세션에 여러 장 올릴 수 있다(다른 사진으로 다시 뽑기). → `201`
+`multipart/form-data`: `file`(JPG·PNG·HEIC, 15MB 이하, 가로·세로 각각 8000픽셀 이하), `consent`=`true`(업로드 전 고지에 동의했다는 표시. 없거나 false 면 `400`). 한 세션에 여러 장 올릴 수 있다(다른 사진으로 다시 뽑기). → `201`
 ```json
 {"photoId": "pho_01", "analysis": null}
 ```
@@ -76,9 +77,14 @@
 ```json
 {"photoId": "pho_01", "analysis": {"subject": "orange bell pepper", "subjectType": "object", "dominantColors": ["#E8571E", "#5E8C3A"], "suggested": {"style": "cute_3d", "mood": "bright"}}}
 ```
-오류: `400`(consent), `404`, `413`, `415`, `422 PERSON_NOT_SUPPORTED`.
+오류: `400`(consent), `404`, `413`, `415`, `422 IMAGE_TOO_LARGE`, `422 PERSON_NOT_SUPPORTED`.
+
+업로드 방어(2026-12-20 사용자 결정): ① 15MB 를 넘으면 본문을 다 받기 전에 멀티파트 단계에서 `413` ② 형식 판정 뒤 **전체 디코딩 없이 헤더만 읽어** 가로·세로를 구하고, 어느 한쪽이라도 8000픽셀을 넘으면 `422 IMAGE_TOO_LARGE`(`detail.maxPixels` = 8000). 헤더에서 크기를 읽지 못하면(잘렸거나 깨진 파일) `415 UNSUPPORTED_MEDIA_TYPE`.
 ```json
-{"error": {"code": "FILE_TOO_LARGE", "message": "사진은 10MB 까지 올릴 수 있어요.", "detail": {"maxBytes": 10485760}}}
+{"error": {"code": "FILE_TOO_LARGE", "message": "사진은 15MB 까지 올릴 수 있어요.", "detail": {"maxBytes": 15728640}}}
+```
+```json
+{"error": {"code": "IMAGE_TOO_LARGE", "message": "사진의 가로·세로는 8000픽셀까지 올릴 수 있어요.", "detail": {"maxPixels": 8000}}}
 ```
 
 ### 2.3 설문 저장 — `PUT /api/sessions/{sessionId}/survey`
