@@ -53,7 +53,7 @@ class SessionController(private val service: SessionService) {
         if (value != CUSTOM) return null
         val t = raw?.trim()
         if (t.isNullOrEmpty() || t.length > CUSTOM_TEXT_MAX || t.any { it.isISOControl() }) {
-            throw ApiException.invalid("$label 를 1~30자, 한 줄로 적어 주세요.", field)
+            throw ApiException.invalid("$label 글은 1~30자, 한 줄로 적어 주세요.", field)
         }
         return t
     }
