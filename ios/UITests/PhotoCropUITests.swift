@@ -6,6 +6,7 @@ final class PhotoCropUITests: XCTestCase {
     func testPinchAndDragThenContinue() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
+        app.launchArguments = ["-fakeApi"]
         app.launch()
         let start = app.buttons["시작하기"].firstMatch
         XCTAssertTrue(start.waitForExistence(timeout: 10)); start.tap()

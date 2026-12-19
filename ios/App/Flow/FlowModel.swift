@@ -52,6 +52,7 @@ final class FlowModel {
         self.sessionId = defaults.string(forKey: Self.sessionKey)
     }
 
+    var isFakeApi: Bool { api is FakeApi }
     var roundsLeft: Int { quota?.roundsLeft ?? 0 }
     var canSendReroll: Bool { RerollRequest.canSend(rerollText, roundsLeft: roundsLeft, busy: busy) }
     var hasPhoto: Bool { photoImage != nil || photoId != nil }
