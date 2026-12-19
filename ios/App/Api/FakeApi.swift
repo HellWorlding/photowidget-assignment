@@ -60,8 +60,20 @@ actor FakeApi: CharacterApi {
         if survey.widgets.isEmpty { throw invalid("위젯을 하나 이상 골라 주세요.", "widgets") }
         if survey.mood.trimmingCharacters(in: .whitespaces).isEmpty || survey.mood.count > 40 { throw invalid("분위기 값을 확인해 주세요.", "mood") }
         if survey.comment.count > 300 { throw invalid("코멘트는 300자까지 쓸 수 있어요.", "comment") }
-        sessions[sessionId]!.survey = survey
-        return survey
+        if survey.style == .custom { try checkCustom(survey.styleText, "styleText") }
+        if survey.mood == Survey.customMood { try checkCustom(survey.moodText, "moodText") }
+        // 거부 흉내(화면 확인용): 글에 "거부" 가 있으면 해당 칸을 지목해 422.
+        for (field, text) in [("styleText", survey.style == .custom ? survey.styleText : nil),
+                              ("moodText", survey.mood == Survey.customMood ? survey.moodText : nil),
+                              ("comment", survey.comment)] where text?.contains("거부") == true {
+            throw ApiError(status: 422, code: "SAFETY_REJECTED", message: "이 내용으로는 만들 수 없어요.",
+                           detail: ["reason": .string("franchise_ip"), "field": .string(field)])
+        }
+        var saved = survey
+        if saved.style != .custom { saved.styleText = nil }
+        if saved.mood != Survey.customMood { saved.moodText = nil }
+        sessions[sessionId]!.survey = saved
+        return saved
     }
 
     func startRound(sessionId: String, photoId: String, idempotencyKey: String) async throws -> RoundStarted {
@@ -150,6 +162,10 @@ actor FakeApi: CharacterApi {
     private func notFound(_ m: String) -> ApiError { ApiError(status: 404, code: ApiError.notFound, message: m, detail: nil) }
     private func invalid(_ m: String, _ field: String) -> ApiError {
         ApiError(status: 400, code: "INVALID_REQUEST", message: m, detail: ["field": .string(field)])
+    }
+    private func checkCustom(_ t: String?, _ field: String) throws {
+        let c = Survey.clean(t)
+        if c.isEmpty || c.count > Survey.customMax || (t ?? "").contains("\n") { throw invalid("글자 수를 확인해 주세요.", field) }
     }
     private func runningCandidates(_ r: FakeRound) -> [Candidate] {
         r.assetIds.map { Candidate(candidateId: "can_\($0)", status: .running, assetUrl: nil) }

@@ -83,6 +83,58 @@ final class ApiDecodingTests: XCTestCase {
     }
 }
 
+final class CustomSurveyTests: XCTestCase {
+    func testEncodesCustomKeys() throws {
+        let s = Survey(widgets: [.todo], style: .custom, styleText: " 크레파스 낙서 ", mood: "custom", moodText: "비 오는 오후", comment: "").forUpload
+        let o = try JSONSerialization.jsonObject(with: JSONEncoder().encode(s)) as! [String: Any]
+        XCTAssertEqual(o["style"] as? String, "custom")
+        XCTAssertEqual(o["styleText"] as? String, "크레파스 낙서")
+        XCTAssertEqual(o["mood"] as? String, "custom")
+        XCTAssertEqual(o["moodText"] as? String, "비 오는 오후")
+    }
+
+    func testFixedChipOmitsText() throws {
+        let s = Survey(widgets: [.todo], style: .pixel, styleText: "남은 글", mood: "calm", moodText: "남은 글", comment: "").forUpload
+        let o = try JSONSerialization.jsonObject(with: JSONEncoder().encode(s)) as! [String: Any]
+        XCTAssertNil(o["styleText"]); XCTAssertNil(o["moodText"])
+    }
+
+    func testEmptyCustomNotReady() {
+        XCTAssertFalse(Survey(widgets: [.todo], style: .custom, styleText: "  ", mood: "bright", comment: "").customTextsReady)
+        XCTAssertTrue(Survey(widgets: [.todo], style: .custom, styleText: "a", mood: "bright", comment: "").customTextsReady)
+    }
+
+    func testDecodesNullText() throws {
+        let s = try JSONDecoder().decode(Survey.self, from: Data(#"{"widgets": ["todo"], "style": "cute_3d", "styleText": null, "mood": "bright", "moodText": null, "comment": ""}"#.utf8))
+        XCTAssertNil(s.styleText); XCTAssertNil(s.moodText)
+    }
+
+    func testRejectedDetailField() {
+        let body = #"{"error": {"code": "SAFETY_REJECTED", "message": "이 내용으로는 만들 수 없어요.", "detail": {"reason": "franchise_ip", "field": "styleText"}}}"#
+        let e = ApiError.from(status: 422, body: Data(body.utf8))
+        XCTAssertEqual(e.code, "SAFETY_REJECTED")
+        XCTAssertEqual(e.detailString("field"), "styleText")
+    }
+
+    func testFakeRoundTripAndRejection() async throws {
+        let api = FakeApi(delays: [0, 0, 0])
+        let sid = try await api.createSession().sessionId
+        let ok = Survey(widgets: [.todo], style: .custom, styleText: "크레파스 낙서", mood: "custom", moodText: "비 오는 오후", comment: "")
+        _ = try await api.saveSurvey(sessionId: sid, survey: ok)
+        let back = try await api.session(sessionId: sid).survey
+        XCTAssertEqual(back?.styleText, "크레파스 낙서")
+        XCTAssertEqual(back?.moodText, "비 오는 오후")
+        var bad = ok; bad.moodText = "거부할 글"
+        do { _ = try await api.saveSurvey(sessionId: sid, survey: bad); XCTFail() }
+        catch let e as ApiError {
+            XCTAssertEqual(e.status, 422); XCTAssertEqual(e.detailString("field"), "moodText")
+        }
+        // 저장된 값은 거부된 요청으로 바뀌지 않는다.
+        let still = try await api.session(sessionId: sid).survey
+        XCTAssertEqual(still?.moodText, "비 오는 오후")
+    }
+}
+
 final class FakeApiTests: XCTestCase {
     /// 라운드 하나를 끝까지(시계를 0 지연으로) 돌린 뒤 세션 id·사진 id 를 돌려준다.
     private func ready(_ api: FakeApi) async throws -> (String, String) {

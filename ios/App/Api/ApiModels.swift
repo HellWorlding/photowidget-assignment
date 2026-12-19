@@ -38,13 +38,35 @@ struct PhotoUploaded: Codable, Equatable {
 }
 
 enum WidgetKind: String, Codable, CaseIterable { case todo, dday, calendar }
-enum CharacterStyle: String, Codable, CaseIterable { case cute_3d, watercolor, flat_minimal, pixel }
+enum CharacterStyle: String, Codable, CaseIterable { case cute_3d, watercolor, flat_minimal, pixel, custom }
 
 struct Survey: Codable, Equatable {
     var widgets: [WidgetKind]
     var style: CharacterStyle
+    var styleText: String?   // style == .custom 일 때만 보낸다(1~30자)
     var mood: String
+    var moodText: String?    // mood == "custom" 일 때만 보낸다(1~30자)
     var comment: String
+
+    static let customMax = 30
+    static let customMood = "custom"
+
+    /// [기타] 가 선택됐는데 글이 비어 있으면 false.
+    var customTextsReady: Bool {
+        (style != .custom || !Self.clean(styleText).isEmpty) && (mood != Self.customMood || !Self.clean(moodText).isEmpty)
+    }
+
+    /// 전송용: [기타] 가 아니면 글을 빼고, 맞으면 앞뒤 공백을 지운다.
+    var forUpload: Survey {
+        var s = self
+        s.styleText = style == .custom ? Self.clean(styleText) : nil
+        s.moodText = mood == Self.customMood ? Self.clean(moodText) : nil
+        return s
+    }
+
+    static func clean(_ t: String?) -> String {
+        (t ?? "").replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 }
 
 struct RoundStarted: Codable, Equatable {
