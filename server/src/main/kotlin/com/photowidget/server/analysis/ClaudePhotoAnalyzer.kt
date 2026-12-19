@@ -27,7 +27,7 @@ private val HEX = Regex("^#[0-9A-Fa-f]{6}$")
 private val SYSTEM = """
 You analyze one photo that a user uploads to turn its main subject into a cute mascot character.
 Return only JSON matching the schema.
-- subject: the main subject in a few plain English words (for example "orange bell pepper").
+- subject: the main subject in a few plain Korean words, shown to the user (for example "주황 파프리카").
 - subjectType: object, pet, person, plant or other. Use person if the main subject is a human.
 - dominantColors: up to 4 dominant colors of the subject as #RRGGBB.
 - suggested.style: one of ${FIXED_STYLES.joinToString(", ")}. suggested.mood: one of ${FIXED_MOODS.joinToString(", ")}.

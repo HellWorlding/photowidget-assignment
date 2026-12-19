@@ -90,7 +90,7 @@
 ```
 `analysis` 는 서버가 사진을 분석했을 때(Claude 키가 있고 JPG·PNG 일 때) 채워지고, 그 밖에는 `null` 이다(분석 호출 실패·시간 초과, HEIC — 분석을 못 해도 업로드는 성공한다). `null` 이면 앱은 설문 기본값을 고정값으로 쓴다.
 ```json
-{"photoId": "pho_01", "analysis": {"subject": "orange bell pepper", "subjectType": "object", "dominantColors": ["#E8571E", "#5E8C3A"], "suggested": {"style": "cute_3d", "mood": "bright"}, "containsPerson": false}}
+{"photoId": "pho_01", "analysis": {"subject": "주황 파프리카", "subjectType": "object", "dominantColors": ["#E8571E", "#5E8C3A"], "suggested": {"style": "cute_3d", "mood": "bright"}, "containsPerson": false}}
 ```
 - `subjectType` = `object` \| `pet` \| `plant` \| `other` (`person` 은 아래 거절이라 응답에 나오지 않는다). `dominantColors` 는 `#RRGGBB` 최대 4개(비어 있을 수 있다).
 - `suggested.style` 은 `cute_3d` \| `watercolor` \| `flat_minimal` \| `pixel`, `suggested.mood` 는 `bright` \| `calm` \| `lively` \| `cozy` 중 하나로 서버가 강제한다(`custom` 은 제안하지 않는다).
