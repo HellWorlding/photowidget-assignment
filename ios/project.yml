@@ -1,0 +1,75 @@
+name: CharacterWidget
+options:
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+configFiles:
+  Debug: Base.xcconfig
+  Release: Base.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: $(DEVELOPMENT_TEAM)
+targets:
+  CharacterWidget:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      - path: Shared
+    entitlements:
+      path: App/App.entitlements
+      properties:
+        com.apple.security.application-groups: ["group.$(BUNDLE_ID_PREFIX)"]
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: 캐릭터 위젯
+        UILaunchScreen: {}
+        AppGroupId: group.$(BUNDLE_ID_PREFIX)
+        ApiBaseUrl: $(API_BASE_URL)
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX)
+        GENERATE_INFOPLIST_FILE: NO
+    dependencies:
+      - target: CharacterWidgetExtension
+        embed: true
+  CharacterWidgetExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widget
+      - path: Shared
+    entitlements:
+      path: Widget/Widget.entitlements
+      properties:
+        com.apple.security.application-groups: ["group.$(BUNDLE_ID_PREFIX)"]
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: 캐릭터 위젯
+        AppGroupId: group.$(BUNDLE_ID_PREFIX)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).widget
+  CharacterWidgetTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).tests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  CharacterWidget:
+    build:
+      targets:
+        CharacterWidget: all
+    test:
+      targets: [CharacterWidgetTests]

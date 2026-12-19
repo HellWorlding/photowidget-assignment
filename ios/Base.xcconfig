@@ -1,0 +1,6 @@
+// 기본값(커밋됨). 개인 값은 Local.xcconfig(git 제외)에서 덮어쓴다.
+BUNDLE_ID_PREFIX = com.example.characterwidget
+DEVELOPMENT_TEAM =
+// xcconfig 에서 // 는 주석이라 $() 로 끊는다.
+API_BASE_URL = http:/$()/localhost:8080
+#include? "Local.xcconfig"
