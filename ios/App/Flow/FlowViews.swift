@@ -184,8 +184,9 @@ struct SurveyView: View {
     private func toggle(_ k: WidgetKind) {
         if let i = model.survey.widgets.firstIndex(of: k) { model.survey.widgets.remove(at: i) } else { model.survey.widgets.append(k) }
     }
+    /// 칩이 한 줄에 다 안 들어가면 다음 줄로 넘긴다(가로 스크롤은 끝의 [기타] 를 가려서 쓰지 않는다).
     private func wrap<C: View>(@ViewBuilder _ c: () -> C) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) { HStack { c() } }
+        WrapLayout(spacing: 8) { c() }
     }
 }
 
@@ -204,5 +205,33 @@ struct SelectedView: View {
             Button("처음부터 다시") { model.restart() }.buttonStyle(.bordered)
         }
         .padding(24)
+    }
+}
+
+/// 자식을 왼쪽에서 오른쪽으로 놓다가 폭을 넘으면 줄을 바꾸는 레이아웃.
+struct WrapLayout: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(in: proposal.width ?? .infinity, subviews).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let r = arrange(in: bounds.width, subviews)
+        for (i, f) in r.frames.enumerated() {
+            subviews[i].place(at: CGPoint(x: bounds.minX + f.minX, y: bounds.minY + f.minY), proposal: ProposedViewSize(f.size))
+        }
+    }
+
+    private func arrange(in width: CGFloat, _ subviews: Subviews) -> (size: CGSize, frames: [CGRect]) {
+        var x: CGFloat = 0, y: CGFloat = 0, rowH: CGFloat = 0, maxX: CGFloat = 0
+        var frames: [CGRect] = []
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > 0, x + s.width > width { x = 0; y += rowH + spacing; rowH = 0 }
+            frames.append(CGRect(x: x, y: y, width: s.width, height: s.height))
+            x += s.width + spacing; rowH = max(rowH, s.height); maxX = max(maxX, x - spacing)
+        }
+        return (CGSize(width: maxX, height: y + rowH), frames)
     }
 }
