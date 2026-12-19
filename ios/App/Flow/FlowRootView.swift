@@ -6,7 +6,9 @@ struct FlowRootView: View {
     private let demo: String?
 
     init(api: CharacterApi = FlowEnvironment.makeApi(), demo: String? = FlowEnvironment.demoScreen) {
-        _model = State(initialValue: FlowModel(api: api, defaults: demo == nil ? .standard : FlowEnvironment.scratchDefaults()))
+        _model = State(initialValue: FlowModel(
+            api: api, defaults: demo == nil ? .standard : FlowEnvironment.scratchDefaults(),
+            store: demo == nil ? SharedStore() : FlowEnvironment.scratchStore()))
         self.demo = demo
     }
 
@@ -34,6 +36,7 @@ struct FlowRootView: View {
         case .waiting: WaitingView(model: model)
         case .candidates: CandidatesView(model: model)
         case .selected: SelectedView(model: model)
+        case .home: if let h = model.home { HomeView(model: h, onNewCharacter: model.restart) }
         }
     }
 }
@@ -54,10 +57,17 @@ enum FlowEnvironment {
             return LiveApi(baseURL: url, accessCode: code)
         }
         // 데모 화면 중 후보·횟수 0 은 빨리 끝나게.
-        let fast = ["candidates", "exhausted", "selected"].contains(demoScreen ?? "")
+        let fast = ["candidates", "exhausted", "selected"].contains(demoScreen ?? "") || (demoScreen ?? "").hasPrefix("home")
         let api = FakeApi(delays: fast ? [0.2, 0.3, 0.4] : [2, 3.5, 5])
         if args.contains("-fakeFail") { Task { await api.setFailAll(true) } }
         return api
+    }
+
+    /// 데모 화면은 실제 위젯 저장소도 건드리지 않는다(임시 폴더).
+    static func scratchStore() -> SharedStore {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("home-demo-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return SharedStore(directory: dir)
     }
 
     /// 데모 화면은 실제 저장 값(세션 id)을 건드리지 않는다.
