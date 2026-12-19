@@ -2,6 +2,7 @@ package com.photowidget.server
 
 import com.photowidget.server.storage.FileStore
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.beans.factory.annotation.Autowired
@@ -171,5 +172,95 @@ class ApiTest(@Autowired val mvc: MockMvc, @Autowired val files: FileStore) {
             assertFalse(s.contains("server/data"), "경로 노출")
         }
         assertFalse(bodies.any { it.contains("secret-name") }, "원래 파일 이름 노출")
+    }
+
+    private fun assertBadRequestNoDetail(r: ResultActions) {
+        r.andExpect(status().isBadRequest).andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"))
+            .andExpect(jsonPath("$.error.message").isString).andExpect(jsonPath("$.error.detail").doesNotExist())
+    }
+
+    @Test
+    fun `깨진 JSON 은 400 INVALID_REQUEST 이고 detail 이 없다`() {
+        assertBadRequestNoDetail(putSurvey(newSession(), "{"))
+    }
+
+    @Test
+    fun `본문 없음은 400 INVALID_REQUEST`() {
+        val sid = newSession()
+        assertBadRequestNoDetail(mvc.perform(put("/api/sessions/$sid/survey").contentType(MediaType.APPLICATION_JSON)))
+    }
+
+    @Test
+    fun `null 본문은 400 INVALID_REQUEST`() {
+        assertBadRequestNoDetail(putSurvey(newSession(), "null"))
+    }
+
+    @Test
+    fun `타입이 틀린 JSON 은 400 INVALID_REQUEST`() {
+        val sid = newSession()
+        assertBadRequestNoDetail(putSurvey(sid, SURVEY.replace("[\"todo\",\"dday\"]", "\"todo\"")))
+        assertBadRequestNoDetail(putSurvey(sid, SURVEY.replace("[\"todo\",\"dday\"]", "[null]")))
+        assertBadRequestNoDetail(putSurvey(sid, SURVEY.replace("\"bright\"", "5")))
+    }
+
+    @Test
+    fun `Accept 가 image 또는 text html 이어도 404 는 JSON 오류 모양`() {
+        for (accept in listOf("image/*", "text/html", "image/png")) {
+            mvc.perform(get("/api/assets/ast_missing.png").header("Accept", accept)).andExpect(status().isNotFound)
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.error.code").value("NOT_FOUND"))
+            mvc.perform(get("/api/sessions/ses_none").header("Accept", accept)).andExpect(status().isNotFound)
+                .andExpect(jsonPath("$.error.code").value("NOT_FOUND"))
+        }
+    }
+
+    @Test
+    fun `Accept 가 image 여도 200 자산은 그대로 나간다`() {
+        files.putAsset("ast_t2", png)
+        mvc.perform(get("/api/assets/ast_t2.png").header("Accept", "image/*")).andExpect(status().isOk)
+            .andExpect(content().bytes(png))
+    }
+
+    @Test
+    fun `widgets 중복은 400 detail field widgets`() {
+        val sid = newSession()
+        putSurvey(sid, SURVEY.replace("[\"todo\",\"dday\"]", "[\"todo\",\"todo\"]")).andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"))
+            .andExpect(jsonPath("$.error.detail.field").value("widgets"))
+        val many = (1..10).joinToString(",") { "\"calendar\"" } + ",\"todo\""
+        putSurvey(sid, SURVEY.replace("\"todo\",\"dday\"", many)).andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.error.detail.field").value("widgets"))
+    }
+
+    @Test
+    fun `없는 메서드는 405 METHOD_NOT_ALLOWED`() {
+        mvc.perform(get("/api/sessions")).andExpect(status().isMethodNotAllowed)
+            .andExpect(jsonPath("$.error.code").value("METHOD_NOT_ALLOWED"))
+    }
+
+    @Test
+    fun `공백뿐인 mood 는 공백 문구로 400`() {
+        putSurvey(newSession(), SURVEY.replace("bright", "   ")).andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.error.detail.field").value("mood"))
+            .andExpect(jsonPath("$.error.message").value("분위기를 적어 주세요."))
+    }
+
+    @Test
+    fun `error 경로를 직접 불러도 계약 모양`() {
+        mvc.perform(get("/error")).andExpect(jsonPath("$.error.code").isString)
+            .andExpect(jsonPath("$.error.message").isString).andExpect(jsonPath("$.timestamp").doesNotExist())
+    }
+
+    @Test
+    fun `H2 파일 trace 는 꺼져 있다`(@Autowired env: org.springframework.core.env.Environment) {
+        assertTrue(env.getProperty("spring.datasource.url")!!.contains("TRACE_LEVEL_FILE=0"))
+    }
+
+    @Test
+    fun `올린 사진 id 로 자산 조회는 404`() {
+        val sid = newSession()
+        val body = upload(sid, "a.png", png).andReturn().response.contentAsString
+        val pid = Regex("\"photoId\":\"([^\"]+)\"").find(body)!!.groupValues[1]
+        mvc.perform(get("/api/assets/$pid.png")).andExpect(status().isNotFound)
     }
 }

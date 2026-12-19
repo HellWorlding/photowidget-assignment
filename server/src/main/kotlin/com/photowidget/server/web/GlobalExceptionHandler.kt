@@ -2,7 +2,10 @@ package com.photowidget.server.web
 
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
+import org.springframework.http.converter.HttpMessageNotReadableException
+import tools.jackson.databind.json.JsonMapper
 import org.springframework.web.ErrorResponse
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
@@ -12,6 +15,7 @@ import org.springframework.web.multipart.MaxUploadSizeExceededException
 @RestControllerAdvice
 class GlobalExceptionHandler {
     private val log = LoggerFactory.getLogger(javaClass)
+    private val json = JsonMapper.builder().build()
 
     @ExceptionHandler(ApiException::class)
     fun api(e: ApiException) = respond(e.status, e.code, e.message, e.detail)
@@ -19,7 +23,11 @@ class GlobalExceptionHandler {
     @ExceptionHandler(MaxUploadSizeExceededException::class)
     fun tooLarge(e: MaxUploadSizeExceededException) = api(ApiException.fileTooLarge())
 
-    private fun framework(e: ErrorResponse): ResponseEntity<ErrorBody> {
+    /** 깨진 JSON·본문 없음·null·타입 오류. 필드를 짚을 수 없으니 detail 없이 400. */
+    @ExceptionHandler(HttpMessageNotReadableException::class)
+    fun unreadable(e: HttpMessageNotReadableException) = respond(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "요청을 확인해 주세요.")
+
+    private fun framework(e: ErrorResponse): ResponseEntity<String> {
         val status = HttpStatus.valueOf(e.statusCode.value())
         return when (status) {
             HttpStatus.NOT_FOUND -> respond(status, "NOT_FOUND", "찾을 수 없어요.")
@@ -35,14 +43,16 @@ class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(Exception::class)
-    fun internal(e: Exception): ResponseEntity<ErrorBody> =
+    fun internal(e: Exception): ResponseEntity<String> =
         if (e is ErrorResponse) framework(e) else unexpected(e.javaClass.name)
 
-    private fun unexpected(type: String): ResponseEntity<ErrorBody> {
+    private fun unexpected(type: String): ResponseEntity<String> {
         log.error("처리하지 못한 오류: {}", type)
         return respond(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "서버에 문제가 생겼어요.")
     }
 
+    /** 요청의 Accept 와 상관없이 JSON 문자열로 직접 쓴다(Accept 협상 실패로 오류가 오류를 낳지 않게). */
     private fun respond(status: HttpStatus, code: String, message: String, detail: Map<String, Any>? = null) =
-        ResponseEntity.status(status).body(ErrorBody(ErrorPayload(code, message, detail)))
+        ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON)
+            .body(json.writeValueAsString(ErrorBody(ErrorPayload(code, message, detail))))
 }
