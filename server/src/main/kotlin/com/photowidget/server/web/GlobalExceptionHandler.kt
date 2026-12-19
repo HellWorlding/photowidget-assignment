@@ -1,6 +1,8 @@
 package com.photowidget.server.web
 
+import com.photowidget.server.security.denial
 import org.slf4j.LoggerFactory
+import org.springframework.security.access.AccessDeniedException
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
@@ -19,6 +21,15 @@ class GlobalExceptionHandler {
 
     @ExceptionHandler(ApiException::class)
     fun api(e: ApiException) = respond(e.status, e.code, e.message, e.detail)
+
+    /** `@PreAuthorize` 거부. 안 잡으면 아래 Exception 처리기에서 500 이 된다. */
+    @ExceptionHandler(AccessDeniedException::class)
+    fun denied(e: AccessDeniedException) = api(denial())
+
+    /** 보안 방화벽이 헤더 값(비ASCII 등)을 거부한 경우. 컨트롤러 안에서 헤더를 읽을 때 던져진다. 400. */
+    @ExceptionHandler(org.springframework.security.web.firewall.RequestRejectedException::class)
+    fun rejected(e: org.springframework.security.web.firewall.RequestRejectedException) =
+        respond(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "요청을 확인해 주세요.")
 
     @ExceptionHandler(MaxUploadSizeExceededException::class)
     fun tooLarge(e: MaxUploadSizeExceededException) = api(ApiException.fileTooLarge())

@@ -12,7 +12,9 @@ import com.photowidget.server.session.codePointLength
 import com.photowidget.server.session.hasForbiddenChars
 import com.photowidget.server.session.normalizeUserText
 import com.photowidget.server.session.WIDGETS
+import com.photowidget.server.security.Authorities
 import org.springframework.http.HttpStatus
+import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.http.MediaType
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
@@ -46,6 +48,7 @@ class SessionController(private val service: SessionService) {
     ): PhotoCreated = PhotoCreated(service.addPhoto(sessionId, consent, file?.bytes))
 
     @PutMapping("/api/sessions/{sessionId}/survey")
+    @PreAuthorize(Authorities.REQUIRES_FREE_TIER)
     fun saveSurvey(@PathVariable sessionId: String, @RequestBody body: SurveyRequest): Survey =
         service.saveSurvey(sessionId, validate(body))
 

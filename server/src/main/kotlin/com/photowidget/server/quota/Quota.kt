@@ -10,6 +10,9 @@ object QuotaPolicy {
     const val EDITS_MAX = 5
     const val CANDIDATES_PER_ROUND = 3
 
+    /** 라운드 하나가 공급자를 부르는 최대 횟수: 후보마다 첫 호출 + 실패 시 재시도 1회. */
+    const val IMAGE_CALLS_PER_ROUND_MAX = CANDIDATES_PER_ROUND * 2
+
     fun roundAllowed(roundsUsed: Int) = roundsUsed < ROUNDS_MAX
     fun editAllowed(editsUsed: Int) = editsUsed < EDITS_MAX
 }

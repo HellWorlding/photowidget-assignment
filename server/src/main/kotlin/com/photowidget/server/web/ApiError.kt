@@ -39,6 +39,14 @@ class ApiException(
             mapOf("reason" to reason),
         )
 
+        fun unauthorized() = ApiException(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "접근 코드가 필요해요.")
+
+        fun forbidden() = ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "이 기능을 쓸 권한이 없어요.")
+
+        fun dailyLimitReached() = ApiException(
+            HttpStatus.TOO_MANY_REQUESTS, "DAILY_LIMIT_REACHED", "오늘 만들 수 있는 양을 모두 썼어요. 내일 다시 시도해 주세요.",
+        )
+
         fun fileTooLarge() = ApiException(
             HttpStatus.CONTENT_TOO_LARGE, "FILE_TOO_LARGE", "사진은 15MB 까지 올릴 수 있어요.",
             mapOf("maxBytes" to MAX_PHOTO_BYTES),
