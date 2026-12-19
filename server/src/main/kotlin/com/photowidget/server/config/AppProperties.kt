@@ -16,6 +16,7 @@ class AppProperties(
 @Component
 class ProviderKeys(
     @Value("\${ANTHROPIC_API_KEY:}") val anthropicApiKey: String,
+    @Value("\${OPENAI_API_KEY:}") val openAiApiKey: String,
 ) {
     override fun toString(): String = "ProviderKeys(***)"
 }
