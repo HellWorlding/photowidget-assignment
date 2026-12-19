@@ -18,7 +18,7 @@ ask() { # 변수이름 안내 → 변수에 저장(화면에 에코 없음)
 ask OPENAI_API_KEY "OPENAI_API_KEY (비우면 이미지는 가짜 공급자)"
 ask ANTHROPIC_API_KEY "ANTHROPIC_API_KEY (비우면 브리프·분류는 가짜 공급자)"
 ask ACCESS_CODE "데모 접근 코드 (비우면 무작위로 만든다)"
-ask DAILY_IMAGE "하루 이미지 호출 상한 (비우면 60)"
+ask DAILY_IMAGE "하루 이미지 호출 상한 (비우면 120)"
 ask DAILY_LLM "하루 LLM 호출 상한 (비우면 300)"
 
 if [ -z "$ACCESS_CODE" ]; then
@@ -26,7 +26,7 @@ if [ -z "$ACCESS_CODE" ]; then
   ACCESS_CODE="$(openssl rand -hex 16)"
   echo "만든 접근 코드(지금 한 번만 보인다. 앱에 입력할 값): $ACCESS_CODE" >&2
 fi
-: "${DAILY_IMAGE:=60}"
+: "${DAILY_IMAGE:=120}"
 : "${DAILY_LLM:=300}"
 case "$DAILY_IMAGE$DAILY_LLM" in *[!0-9]*) echo "상한은 숫자여야 한다" >&2; exit 1;; esac
 

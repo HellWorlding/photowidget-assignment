@@ -33,3 +33,6 @@ logs/raw/
 
 # 가린 사본은 제출용으로만 따로 낸다
 logs/redacted/
+
+# 제출용 묶음(문서 복사본). 저장소에는 원본만 둔다
+/submission/
