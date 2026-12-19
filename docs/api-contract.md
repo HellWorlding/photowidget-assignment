@@ -53,9 +53,9 @@
 
 ### 1.2 횟수(quota) — 세션·작업 응답에 항상 들어간다
 ```json
-{"roundsUsed": 1, "roundsMax": 2, "roundsLeft": 1, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}
+{"roundsUsed": 1, "roundsMax": 5, "roundsLeft": 4, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}
 ```
-- 라운드 = 후보 3장을 한 번 뽑는 것. **세션 전체에서 총 2회, 다른 사진으로 다시 뽑기도 같은 횟수에 포함** [확정]. 수정은 5회 [확정].
+- 라운드 = 후보 3장을 한 번 뽑는 것. **세션 전체에서 총 5회(첫 생성 포함), 다른 사진으로 다시 뽑기도 같은 횟수에 포함** [확정, 2026-12-20 2회→5회로 변경]. 수정은 5회 [확정].
 - 차감은 서버만 한다. 라운드는 3장 중 1장 이상 성공했을 때 1회, 수정은 성공했을 때 1회. 실패·거부·시간 초과는 차감하지 않는다.
 - 앱은 횟수를 계산하지 않고 이 값을 그대로 보여 준다.
 
@@ -80,7 +80,7 @@
 ### 2.1 세션 만들기 — `POST /api/sessions`
 요청 본문 없음. → `201`
 ```json
-{"sessionId": "ses_01", "createdAt": "2026-12-19T13:41:00Z", "quota": {"roundsUsed": 0, "roundsMax": 2, "roundsLeft": 2, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
+{"sessionId": "ses_01", "createdAt": "2026-12-19T13:41:00Z", "quota": {"roundsUsed": 0, "roundsMax": 5, "roundsLeft": 5, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
 ```
 
 ### 2.2 사진 올리기 — `POST /api/sessions/{sessionId}/photos`
@@ -145,13 +145,16 @@
 ### 2.4 라운드 시작 — `POST /api/sessions/{sessionId}/rounds`
 헤더 `Idempotency-Key`. 본문:
 ```json
-{"photoId": "pho_01"}
+{"photoId": "pho_01", "request": "귀를 더 크게, 웃는 표정으로"}
 ```
+- `request`: **다시 뽑기 요청 글**(2026-12-20 사용자 결정). 첫 생성에는 없다(생략 또는 `null`). 다시 뽑기는 같은 조건으로 다시 만드는 것이 아니라, 사용자가 적은 요청을 반영해 다시 만든다 — 앱은 다시 뽑기를 누르면 입력창을 띄우고, 글이 있어야 보낸다. 1~300자, 앞뒤 공백 제거.
+- 요청 글은 코멘트·[기타] 글과 **같은 안전 분류기**를 거친다. 거부면 라운드를 만들지 않고 `422 SAFETY_REJECTED`(`detail.field` = `request`), 분류 실패면 `502 UPSTREAM_FAILED`. 둘 다 차감 없음.
+- 반영: Brief 를 만들 때 설문·코멘트와 함께 요청 글을 넣는다(앞선 라운드 결과에 대한 사용자 피드백). 프롬프트에 들어가는 사용자 글은 따옴표류를 지우고 감싼다(2.3 [기타] 규칙과 같음). 기본 금지 항목은 항상 붙는다.
 → `202`
 ```json
-{"roundId": "rnd_01", "status": "PENDING", "quota": {"roundsUsed": 0, "roundsMax": 2, "roundsLeft": 2, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
+{"roundId": "rnd_01", "status": "PENDING", "quota": {"roundsUsed": 0, "roundsMax": 5, "roundsLeft": 5, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
 ```
-오류: `400`, `401`, `404`, `409 INVALID_STATE`(설문 없음, 또는 사진이 만료돼 지워짐 — "사진이 만료됐어요. 다시 올려 주세요."), `409 JOB_IN_PROGRESS`, `409 QUOTA_EXCEEDED`, `429 DAILY_LIMIT_REACHED`.
+오류: `400`(`request` 가 300자 초과·줄바꿈 아닌 제어 문자 — `detail.field` = `request`), `401`, `404`, `422 SAFETY_REJECTED`(`detail.field` = `request`), `502 UPSTREAM_FAILED`(요청 글 분류 실패), `409 INVALID_STATE`(설문 없음, 또는 사진이 만료돼 지워짐 — "사진이 만료됐어요. 다시 올려 주세요."), `409 JOB_IN_PROGRESS`, `409 QUOTA_EXCEEDED`, `429 DAILY_LIMIT_REACHED`.
 ```json
 {"error": {"code": "QUOTA_EXCEEDED", "message": "다시 뽑기 횟수를 모두 썼어요.", "detail": {"kind": "round"}}}
 ```
@@ -164,7 +167,7 @@
                 {"candidateId": "can_02", "status": "RUNNING", "assetUrl": null},
                 {"candidateId": "can_03", "status": "RUNNING", "assetUrl": null}],
  "error": null,
- "quota": {"roundsUsed": 0, "roundsMax": 2, "roundsLeft": 2, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
+ "quota": {"roundsUsed": 0, "roundsMax": 5, "roundsLeft": 5, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
 ```
 끝남(2장 성공, 1장 실패 → 차감 1):
 ```json
@@ -173,13 +176,13 @@
                 {"candidateId": "can_02", "status": "SUCCEEDED", "assetUrl": "/api/assets/ast_02.png"},
                 {"candidateId": "can_03", "status": "FAILED", "assetUrl": null}],
  "error": null,
- "quota": {"roundsUsed": 1, "roundsMax": 2, "roundsLeft": 1, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
+ "quota": {"roundsUsed": 1, "roundsMax": 5, "roundsLeft": 4, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
 ```
 전부 실패(차감 없음):
 ```json
 {"roundId": "rnd_01", "sessionId": "ses_01", "photoId": "pho_01", "status": "FAILED", "candidates": [],
  "error": {"code": "UPSTREAM_FAILED", "message": "캐릭터를 만들지 못했어요. 횟수는 줄지 않았어요."},
- "quota": {"roundsUsed": 0, "roundsMax": 2, "roundsLeft": 2, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
+ "quota": {"roundsUsed": 0, "roundsMax": 5, "roundsLeft": 5, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
 ```
 후보 `status` 는 `RUNNING` \| `SUCCEEDED` \| `FAILED` \| `REJECTED`. 성공한 후보의 PNG 는 알파 채널이 있다. 오류: `404`.
 
@@ -200,7 +203,7 @@
 ```
 `instruction` 300자 이하 [제안]. → `202`
 ```json
-{"editId": "edt_01", "status": "PENDING", "quota": {"roundsUsed": 1, "roundsMax": 2, "roundsLeft": 1, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
+{"editId": "edt_01", "status": "PENDING", "quota": {"roundsUsed": 1, "roundsMax": 5, "roundsLeft": 4, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
 ```
 오류: `400`, `401`, `404`(캐릭터·기준 버전), `409 JOB_IN_PROGRESS`, `409 QUOTA_EXCEEDED`(`detail.kind` = `edit`), `422 SAFETY_REJECTED`, `429 DAILY_LIMIT_REACHED`, `502 UPSTREAM_FAILED`(안전 검사 호출 실패).
 ```json
@@ -213,7 +216,7 @@
 ```json
 {"editId": "edt_01", "characterId": "chr_01", "status": "SUCCEEDED", "baseVersion": 1, "resultVersion": 2,
  "layoutOnly": false, "error": null,
- "quota": {"roundsUsed": 1, "roundsMax": 2, "roundsLeft": 1, "editsUsed": 1, "editsMax": 5, "editsLeft": 4}}
+ "quota": {"roundsUsed": 1, "roundsMax": 5, "roundsLeft": 4, "editsUsed": 1, "editsMax": 5, "editsLeft": 4}}
 ```
 `resultVersion` 은 `SUCCEEDED` 일 때만 값이 있다. 새 버전은 자동으로 채택된다 [제안].
 `layoutOnly` = `true` 는 "조금 작게" 같은 배치 요청이라 이미지를 만들지 않았다는 뜻이다 [예약]: `status` 는 `SUCCEEDED`, `resultVersion` 은 `null`, 차감 없음 — 앱은 크기·위치 조정 화면으로 안내한다.
@@ -221,7 +224,7 @@
 ```json
 {"editId": "edt_01", "characterId": "chr_01", "status": "FAILED", "baseVersion": 1, "resultVersion": null, "layoutOnly": false,
  "error": {"code": "UPSTREAM_FAILED", "message": "수정하지 못했어요. 횟수는 줄지 않았어요."},
- "quota": {"roundsUsed": 1, "roundsMax": 2, "roundsLeft": 1, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
+ "quota": {"roundsUsed": 1, "roundsMax": 5, "roundsLeft": 4, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
 ```
 오류: `404`.
 
@@ -253,7 +256,7 @@
  "rounds": [{"roundId": "rnd_01", "status": "SUCCEEDED"}],
  "activeJob": null,
  "characterId": "chr_01",
- "quota": {"roundsUsed": 1, "roundsMax": 2, "roundsLeft": 1, "editsUsed": 1, "editsMax": 5, "editsLeft": 4}}
+ "quota": {"roundsUsed": 1, "roundsMax": 5, "roundsLeft": 4, "editsUsed": 1, "editsMax": 5, "editsLeft": 4}}
 ```
 `survey`·`characterId` 는 없으면 `null`. `activeJob` 은 진행 중 작업이 있을 때 `{"kind": "round" | "edit", "id": "rnd_02"}`. 오류: `404`.
 ```json
