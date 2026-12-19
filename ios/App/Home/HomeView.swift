@@ -22,6 +22,7 @@ struct HomeView: View {
                         Label("홈 화면에 추가하는 법", systemImage: "plus.square.on.square").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent).controlSize(.large)
+                    EditEntryButton()
                     Button("새 캐릭터 만들기", action: onNewCharacter)
                         .buttonStyle(.bordered).frame(maxWidth: .infinity)
                     if let e = model.saveError { Text(e).font(.footnote).foregroundStyle(.red) }
