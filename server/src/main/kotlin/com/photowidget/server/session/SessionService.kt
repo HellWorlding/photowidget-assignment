@@ -5,9 +5,11 @@ import com.photowidget.server.port.CommentClassifier
 import com.photowidget.server.quota.QuotaStore
 import com.photowidget.server.round.RoundRepository
 import com.photowidget.server.storage.FileStore
+import com.photowidget.server.storage.ImageDimensions
 import com.photowidget.server.storage.ImageSniffer
 import com.photowidget.server.web.ApiException
 import com.photowidget.server.web.MAX_PHOTO_BYTES
+import com.photowidget.server.web.MAX_PHOTO_PIXELS
 import org.springframework.stereotype.Service
 import java.time.Instant
 import java.time.temporal.ChronoUnit
@@ -45,6 +47,9 @@ class SessionService(
         if (bytes == null) throw ApiException.invalid("사진 파일을 보내 주세요.", "file")
         if (bytes.size > MAX_PHOTO_BYTES) throw ApiException.fileTooLarge()
         val format = ImageSniffer.sniff(bytes.copyOf(minOf(bytes.size, 16))) ?: throw ApiException.unsupportedMedia()
+        val dim = ImageDimensions.read(bytes, format)
+        if (dim == null || dim.width <= 0 || dim.height <= 0) throw ApiException.unsupportedMedia()
+        if (dim.width > MAX_PHOTO_PIXELS || dim.height > MAX_PHOTO_PIXELS) throw ApiException.imageTooLarge()
         val photoId = repo.newId("pho")
         files.savePhoto(photoId, format, bytes)
         repo.insertPhoto(photoId, sessionId, now())

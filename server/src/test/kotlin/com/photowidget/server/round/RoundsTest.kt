@@ -130,7 +130,7 @@ class RoundsTest(
             r.add("app.job.timeout-ms") { "1500" }
         }
 
-        val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2, 3)
+        val jpeg = com.photowidget.server.TestImages.jpeg(100, 80)
         const val SURVEY = """{"widgets":["todo","dday"],"style":"cute_3d","mood":"bright","comment":"하트"}"""
     }
 
