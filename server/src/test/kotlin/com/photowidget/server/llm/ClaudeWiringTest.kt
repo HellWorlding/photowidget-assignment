@@ -46,7 +46,7 @@ private const val PERSON_ANALYSIS =
 
 /** 테스트마다 서버 하나·임시 폴더 하나. 진짜 Claude 구현이 HTTP 로 가짜 Anthropic 서버에 붙는다. */
 abstract class ClaudeWiringBase(val mvc: MockMvc, val db: JdbcClient, val fake: FakeAnthropic, val tmp: Path) {
-    val photo = TestImages.jpeg(300, 200)
+    val photo = TestImages.realJpeg(300, 200)
 
     @BeforeEach
     fun clean() = fake.reset()
@@ -159,6 +159,20 @@ class ClaudeWiringTest(
         fake.ok("{broken")
         upload(sid).andExpect(status().isCreated).andExpect(jsonPath("$.analysis").value(null as Any?))
         assertEquals(2, fake.count)
+    }
+
+    @Test
+    fun `분석이 refusal 이면 422 SAFETY_REJECTED 이고 파일도 행도 남지 않는다`() {
+        val sid = newSession()
+        val files = photoFiles()
+        val rows = photoRows()
+        fake.refusal()
+        upload(sid).andExpect(status().isUnprocessableContent)
+            .andExpect(jsonPath("$.error.code").value("SAFETY_REJECTED"))
+            .andExpect(jsonPath("$.error.detail.reason").value("provider"))
+            .andExpect(jsonPath("$.error.message").value("이 사진으로는 만들 수 없어요. 다른 사진을 올려 주세요."))
+        assertEquals(files, photoFiles())
+        assertEquals(rows, photoRows())
     }
 
     @Test

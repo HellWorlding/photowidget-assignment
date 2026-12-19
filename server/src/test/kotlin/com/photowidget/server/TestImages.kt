@@ -23,6 +23,17 @@ object TestImages {
         u8(0xFF); u8(0xDA); u16(2); write(byteArrayOf(1, 2, 3))
     }.toByteArray()
 
+    /** 실제로 디코딩되는 JPEG. [exif] 면 SOI 바로 뒤에 `Exif` APP1 세그먼트를 끼운다. */
+    fun realJpeg(w: Int, h: Int, exif: Boolean = false): ByteArray {
+        val img = java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_RGB)
+        val raw = ByteArrayOutputStream().also { javax.imageio.ImageIO.write(img, "jpeg", it) }.toByteArray()
+        if (!exif) return raw
+        val payload = "Exif\u0000\u0000GPS-SECRET".toByteArray(Charsets.ISO_8859_1)
+        return ByteArrayOutputStream().apply {
+            write(raw, 0, 2); u8(0xFF); u8(0xE1); u16(2 + payload.size); write(payload); write(raw, 2, raw.size - 2)
+        }.toByteArray()
+    }
+
     private fun box(type: String, body: ByteArray): ByteArray =
         ByteArrayOutputStream().apply { u32(8L + body.size); ascii(type); write(body) }.toByteArray()
 

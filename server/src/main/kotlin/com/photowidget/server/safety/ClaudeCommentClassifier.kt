@@ -44,7 +44,7 @@ class ClaudeCommentClassifier(private val llm: LlmClient, private val settings: 
         if (comment.isBlank()) return Classification.Allow
         val req = LlmRequest(
             "classify", settings.fastModel, SYSTEM,
-            listOf(LlmClient.text(mapper.writeValueAsString(mapOf("text" to comment)))), SCHEMA, 100,
+            listOf(LlmClient.text(mapper.writeValueAsString(mapOf("text" to comment)))), SCHEMA, 100, settings.classifierTimeoutSec,
         )
         return when (val r = llm.call(req)) {
             is LlmResult.Capped -> throw ApiException.dailyLimitReached()

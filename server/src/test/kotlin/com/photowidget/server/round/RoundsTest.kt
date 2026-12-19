@@ -91,9 +91,10 @@ class MutableClock(@Volatile var now: Instant) : Clock() {
 class ScriptedBrief : BriefGenerator {
     private val base = FakeBriefGenerator()
     @Volatile var layoutOnly = false
+    @Volatile var rejected = false
     override fun generate(input: BriefInput): GeneratedBrief = base.generate(input)
     override fun planEdit(briefJson: String, instruction: String) =
-        if (layoutOnly) EditPlan(instruction, layoutOnly = true) else base.planEdit(briefJson, instruction)
+        if (rejected) EditPlan("", rejected = true) else if (layoutOnly) EditPlan(instruction, layoutOnly = true) else base.planEdit(briefJson, instruction)
 }
 
 class ScriptedClassifier : CommentClassifier {
@@ -469,6 +470,19 @@ class RoundsTest(
         assertEquals("REJECTED", read(rej, "$.status")); assertEquals("SAFETY_REJECTED", read(rej, "$.error.code"))
         assertEquals(0, read(session(sid), "$.quota.editsUsed"))
         mvc.perform(get("/api/characters/$chr")).andExpect(jsonPath("$.versions.length()").value(1))
+    }
+
+    @Test
+    fun `수정 지시를 LLM 이 거부하면 REJECTED 이고 이미지 호출·차감이 없다`() {
+        val (sid, chr) = chosen()
+        brief.rejected = true
+        try {
+            val rej = runEdit(chr)
+            assertEquals("REJECTED", read(rej, "$.status")); assertEquals("SAFETY_REJECTED", read(rej, "$.error.code"))
+            assertEquals(0, read(session(sid), "$.quota.editsUsed"))
+        } finally {
+            brief.rejected = false
+        }
     }
 
     @Test

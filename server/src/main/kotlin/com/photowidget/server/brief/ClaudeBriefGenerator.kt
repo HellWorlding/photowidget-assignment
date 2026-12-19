@@ -103,7 +103,12 @@ class ClaudeBriefGenerator(
             EDIT_SCHEMA, 600, settings.briefTimeoutSec,
         )
         val plan = try {
-            (llm.call(req) as? LlmResult.Ok)?.let { validateEdit(mapper.readTree(it.text)) }
+            when (val r = llm.call(req)) {
+                // 거부는 안전 신호다: 사용자 원문으로 대체하지 않고 수정을 거절한다.
+                is LlmResult.Refused -> return EditPlan("", rejected = true)
+                is LlmResult.Ok -> validateEdit(mapper.readTree(r.text))
+                else -> null
+            }
         } catch (e: Exception) {
             null
         }

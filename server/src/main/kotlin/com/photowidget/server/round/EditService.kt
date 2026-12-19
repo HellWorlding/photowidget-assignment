@@ -92,6 +92,7 @@ class EditService(
         val e = repo.findEdit(editId) ?: return
         if (!repo.markEditRunning(editId)) return
         val plan = briefs.planEdit(repo.briefJsonOf(e.characterId) ?: "", e.instruction)
+        if (plan.rejected) return finish(e, JobStatus.REJECTED, "SAFETY_REJECTED", false, null)
         if (plan.layoutOnly) return finish(e, JobStatus.SUCCEEDED, null, layoutOnly = true, assetId = null)
 
         val basePng = repo.versionAsset(e.characterId, e.baseVersion)?.let(files::readAsset) ?: return closeAsFailed(editId)

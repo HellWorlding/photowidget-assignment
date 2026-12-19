@@ -129,6 +129,25 @@ struct CharacterInfo: Codable, Equatable {
     var adoptedAssetUrl: String? { versions.first { $0.version == adoptedVersion }?.assetUrl }
 }
 
+/// 2.7 응답.
+struct EditStarted: Codable, Equatable {
+    var editId: String
+    var status: JobStatus
+    var quota: Quota
+}
+
+/// 2.8 응답. `layoutOnly` 면 이미지 없이 끝난 배치 요청(`resultVersion` 은 null, 차감 없음).
+struct EditJob: Codable, Equatable {
+    var editId: String
+    var characterId: String
+    var status: JobStatus
+    var baseVersion: Int
+    var resultVersion: Int?
+    var layoutOnly: Bool
+    var error: JobError?
+    var quota: Quota
+}
+
 struct PhotoRef: Codable, Equatable { var photoId: String }
 struct RoundRef: Codable, Equatable { var roundId: String; var status: JobStatus }
 struct ActiveJob: Codable, Equatable { var kind: String; var id: String }

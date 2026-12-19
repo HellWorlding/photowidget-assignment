@@ -35,7 +35,7 @@ class BriefTest {
     fun stop() = fake.close()
 
     private val survey = Survey(listOf("todo", "dday"), "cute_3d", "bright", "두 장을 겹쳐 하트 모양 캐릭터로")
-    private val photo = TestImages.jpeg(200, 100)
+    private val photo = TestImages.realJpeg(200, 100)
 
     private fun gen(s: Survey = survey, mime: String = "image/jpeg", max: Int = 300, timeout: Long = 5) =
         LlmKit.client(fake, max, briefTimeoutSec = timeout).let { (c, set, _) -> ClaudeBriefGenerator(c, set).generate(BriefInput(s, photo, mime)) }
@@ -165,11 +165,27 @@ class BriefTest {
     fun `수정 지시는 구조화 출력을 코드 템플릿으로 조립하고 layoutOnly 를 전달한다`() {
         fake.ok("""{"editInstruction":"Add a small red ribbon on the stem.","keep":["face","style"],"isLayoutOnly":false}""")
         val p = plan("꼭지에 빨간 리본")
-        assertEquals("Add a small red ribbon on the stem. Keep everything else identical: face, style.", p.prompt)
+        val avoid = "Avoid: ${com.photowidget.server.port.BASE_NEGATIVES.joinToString(", ")}."
+        assertEquals("Add a small red ribbon on the stem. Keep everything else identical: face, style. $avoid", p.prompt)
         assertFalse(p.layoutOnly)
         assertEquals("claude-sonnet-5-5", fake.requests.single().json.path("model").asString(""))
         fake.ok("""{"editInstruction":"Make it smaller.","keep":[],"isLayoutOnly":true}""")
         assertTrue(plan().layoutOnly)
+    }
+
+    @Test
+    fun `수정 지시 refusal 은 원문으로 대체하지 않고 rejected`() {
+        fake.refusal()
+        val p = plan("꼭지에 리본")
+        assertTrue(p.rejected)
+        assertFalse(p.prompt.contains("꼭지에 리본"))
+    }
+
+    @Test
+    fun `대체 경로 수정 프롬프트에도 금지 항목`() {
+        val p = com.photowidget.server.port.FakeBriefGenerator().planEdit("{}", "리본")
+        assertTrue(p.prompt.endsWith("Avoid: ${com.photowidget.server.port.BASE_NEGATIVES.joinToString(", ")}."))
+        assertFalse(p.rejected)
     }
 
     @Test
@@ -237,6 +253,16 @@ class ClassifierTest {
     }
 
     @Test
+    fun `분류기는 전용 시간 초과를 쓴다 - 응답 시간 초과보다 짧으면 먼저 502`() {
+        val s = LlmKit.settings(fake.baseUrl, responseTimeoutSec = 30, classifierTimeoutSec = 1)
+        val c = LlmClient(s, com.photowidget.server.config.ProviderKeys(TEST_KEY, ""), LlmKit.limit(300))
+        fake.reply(200, "{}", delayMs = 2500)
+        val t0 = System.nanoTime()
+        failsWith(502, "UPSTREAM_FAILED") { ClaudeCommentClassifier(c, s).classify("a") }
+        assertTrue((System.nanoTime() - t0) / 1_000_000 < 2300)
+    }
+
+    @Test
     fun `시간 초과도 502`() {
         val (c, s, _) = LlmKit.client(fake, responseTimeoutSec = 1)
         fake.reply(200, "{}", delayMs = 2500)
@@ -256,7 +282,7 @@ class AnalyzerTest {
     @AfterEach
     fun stop() = fake.close()
 
-    private val photo = TestImages.jpeg(200, 100)
+    private val photo = TestImages.realJpeg(200, 100)
 
     private fun analyze(format: ImageFormat = ImageFormat.JPEG, max: Int = 300) =
         LlmKit.client(fake, max).let { (c, s, _) -> ClaudePhotoAnalyzer(c, s).analyze(photo, format) }
@@ -291,14 +317,32 @@ class AnalyzerTest {
         assertNull(analyze())
         fake.ok("{broken")
         assertNull(analyze())
-        fake.refusal()
-        assertNull(analyze())
         val n = fake.count
         assertNull(analyze(ImageFormat.HEIC))
         assertEquals(n, fake.count)
         val e = assertThrows(ApiException::class.java) { analyze(max = 0) }
         assertEquals(429, e.status.value())
         assertEquals(n, fake.count)
+    }
+
+    @Test
+    fun `사진 분석 refusal 은 422 SAFETY_REJECTED provider`() {
+        fake.refusal()
+        val e = assertThrows(ApiException::class.java) { analyze() }
+        assertEquals(422, e.status.value())
+        assertEquals("SAFETY_REJECTED", e.code)
+        assertEquals("provider", e.detail?.get("reason"))
+        assertEquals("이 사진으로는 만들 수 없어요. 다른 사진을 올려 주세요.", e.message)
+    }
+
+    @Test
+    fun `보내는 사진에는 EXIF 마커가 없다`() {
+        val withExif = TestImages.realJpeg(200, 100, exif = true)
+        assertTrue(String(withExif, Charsets.ISO_8859_1).contains("Exif"))
+        val v = VisionPhoto.prepare(withExif, ImageFormat.JPEG)!!
+        val sent = java.util.Base64.getDecoder().decode(v.base64)
+        assertFalse(String(sent, Charsets.ISO_8859_1).contains("Exif"))
+        assertFalse(String(sent, Charsets.ISO_8859_1).contains("GPS-SECRET"))
     }
 
     @Test
