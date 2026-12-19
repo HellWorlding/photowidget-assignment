@@ -36,9 +36,11 @@ iPhone ────────────────────────�
 | `ImageProvider.generate` | 프롬프트 + 참조 사진 → 투명 PNG 1장 | GPT Image 2.5 | 색만 다른 고정 PNG, 지연·실패를 설정으로 흉내 |
 | `ImageProvider.edit` | 기준 PNG + 지시 → PNG 1장 | 같은 모델의 편집 | 고정 PNG |
 | `CommentClassifier` [예약] | 코멘트 → allow / reject(사유) | Claude Haiku | 항상 allow |
-| `Clock` | 지금 시각 | 시스템 시계 | 테스트가 돌리는 시계 |
+| `java.time.Clock` | 지금 시각 | 시스템 시계(UTC) | 테스트가 고정한 시계 |
 
-어떤 구현을 쓸지는 설정값 하나(`app.providers=fake|real`)로 고른다. 키가 없으면 서버는 가짜로 뜬다. 가짜로 떠 있다는 사실은 세션 조회 응답에는 넣지 않고 서버 시작 로그에만 남긴다.
+코드는 `server/…/port/Ports.kt`(인터페이스)와 `Fakes.kt`(가짜 구현)에 있다. `BriefGenerator` 는 프롬프트 3개와 팔레트까지 돌려주고(`GeneratedBrief`), 수정 지시를 편집 프롬프트로 바꾸는 `planEdit` 도 갖는다. `ImageProvider` 는 예외 대신 성공·거부·실패 결과를 돌려주며 한 번에 한 장만 만든다 — 재시도와 동시 실행은 작업 실행기의 일이다.
+
+어떤 구현을 쓸지는 포트마다 설정값으로 고른다(`app.providers.brief|image|classifier=fake|real`, 기본 fake). 키가 없어도 서버는 가짜로 뜬다. 가짜 이미지 공급자는 지연(`app.fake.image-delay-ms`)과 실패(`app.fake.image-failure=none|all|first|reject`)를 흉내 낸다. 진짜 구현은 자기 폴더에서 `@ConditionalOnProperty(…, havingValue = "real")` 로 등록한다.
 
 ### 3.2 라운드 한 번의 흐름
 ```
