@@ -24,6 +24,8 @@
 	<string>1.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>DemoAccessCode</key>
+	<string>$(DEMO_ACCESS_CODE)</string>
 	<key>UILaunchScreen</key>
 	<dict/>
 </dict>

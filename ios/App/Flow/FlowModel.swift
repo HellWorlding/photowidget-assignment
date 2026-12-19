@@ -1,0 +1,272 @@
+import Foundation
+import Observation
+import UIKit
+
+/// 사진 → 설문 → 생성 대기 → 후보 → 선택 흐름의 상태. 횟수는 서버 `quota` 만 따른다.
+@MainActor @Observable
+final class FlowModel {
+    enum Step { case restoring, entry, consent, photo, survey, waiting, candidates, selected }
+
+    private(set) var step: Step = .entry
+    private(set) var photoImage: UIImage?
+    private(set) var round: Round?
+    private(set) var images: [String: UIImage] = [:]   // candidateId → 선명한 결과
+    private(set) var quota: Quota?
+    private(set) var chosenImage: UIImage?
+    private(set) var waitStart = Date()
+    var survey = Survey(widgets: WidgetKind.allCases, style: .cute_3d, mood: "bright", comment: "")
+    var selectedCandidateId: String?
+    var message: String?
+    var fieldErrors: [String: String] = [:]   // styleText / moodText / comment → 서버 메시지
+    var busy = false
+
+    private let api: CharacterApi
+    private let defaults: UserDefaults
+    private var sessionId: String?
+    private var photoId: String?
+    private var photoData: Data?
+    private var rerollWithNewPhoto = false
+    private var pollTask: Task<Void, Never>?
+    private static let sessionKey = "flow.sessionId"
+
+    init(api: CharacterApi, defaults: UserDefaults = .standard) {
+        self.api = api
+        self.defaults = defaults
+        self.sessionId = defaults.string(forKey: Self.sessionKey)
+    }
+
+    var roundsLeft: Int { quota?.roundsLeft ?? 0 }
+    var hasPhoto: Bool { photoImage != nil || photoId != nil }
+
+    // MARK: 화면 이동
+
+    func goConsent() { message = nil; step = .consent }
+    func agree() { message = nil; step = .photo }
+
+    func setPhoto(data: Data) {
+        photoData = data
+        photoImage = UIImage(data: data)
+        message = nil
+    }
+
+    func backToPhoto(forReroll: Bool) {
+        rerollWithNewPhoto = forReroll
+        message = nil
+        step = .photo
+    }
+
+    func backToSurvey() { stopPolling(); message = nil; step = .survey }
+
+    // MARK: 동작
+
+    /// 앱을 다시 열었을 때: 세션 조회 한 번으로 제자리를 찾는다.
+    func restore() async {
+        guard let id = sessionId else { step = .entry; return }
+        step = .restoring
+        do {
+            let s = try await api.session(sessionId: id)
+            quota = s.quota
+            photoId = s.photos.last?.photoId
+            if let sv = s.survey { survey = sv }
+            if let job = s.activeJob, job.kind == "round" {
+                waitStart = Date(); step = .waiting; startPolling(roundId: job.id); return
+            }
+            if let cid = s.characterId {
+                let c = try await api.character(characterId: cid)
+                if let url = c.adoptedAssetUrl, let d = try? await api.assetData(assetUrl: url) { chosenImage = UIImage(data: d) }
+                step = .selected; return
+            }
+            if let last = s.rounds.last(where: { $0.status == .succeeded }) {
+                let r = try await api.round(roundId: last.roundId)
+                await loadImages(r)
+                round = r; quota = r.quota; step = .candidates; return
+            }
+            step = (s.survey != nil && photoId != nil) ? .survey : .entry
+        } catch let e as ApiError where e.code == ApiError.notFound {
+            forgetSession(); step = .entry
+        } catch {
+            message = errorText(error); step = .entry
+        }
+    }
+
+    /// 사진 올리기 → (다시 뽑기 중이면 바로 라운드, 아니면 설문)
+    func submitPhoto() async {
+        guard let data = photoData else { return }
+        await run {
+            let sid = try await self.ensureSession()
+            let up = try await self.api.uploadPhoto(sessionId: sid, data: data, filename: "photo.jpg", mimeType: "image/jpeg")
+            self.photoId = up.photoId
+            self.photoData = nil
+            if self.rerollWithNewPhoto {
+                self.rerollWithNewPhoto = false
+                try await self.beginRound()
+            } else {
+                self.step = .survey
+            }
+        }
+    }
+
+    func submitSurvey() async {
+        await run {
+            let sid = try await self.ensureSession()
+            self.fieldErrors = [:]
+            let saved = try await self.api.saveSurvey(sessionId: sid, survey: self.survey.forUpload)
+            // 적던 글은 칩을 바꿔도 남겨 둔다.
+            self.survey.styleText = self.survey.styleText ?? saved.styleText
+            self.survey.moodText = self.survey.moodText ?? saved.moodText
+            try await self.beginRound()
+        }
+    }
+
+    func rerollSamePhoto() async { await run { try await self.beginRound() } }
+
+    func chooseSelected() async {
+        guard let sid = sessionId, let cid = selectedCandidateId else { return }
+        await run {
+            _ = try await self.api.select(sessionId: sid, candidateId: cid)
+            self.chosenImage = self.images[cid]
+            self.step = .selected
+        }
+    }
+
+    func restart() {
+        stopPolling()
+        forgetSession()
+        photoImage = nil; photoData = nil; photoId = nil; round = nil; images = [:]
+        quota = nil; chosenImage = nil; selectedCandidateId = nil; message = nil
+        step = .entry
+    }
+
+    // MARK: 내부
+
+    private func run(_ work: @escaping () async throws -> Void) async {
+        guard !busy else { return }
+        busy = true; message = nil
+        defer { busy = false }
+        do { try await work() }
+        catch {
+            if let e = error as? ApiError, e.code == "SAFETY_REJECTED",
+               let f = e.detailString("field"), ["styleText", "moodText", "comment"].contains(f) {
+                fieldErrors[f] = e.message   // 칸 아래에만 보여 준다. 설문 화면에 머문다.
+            } else {
+                message = errorText(error)
+            }
+        }
+    }
+
+    private func errorText(_ e: Error) -> String {
+        (e as? ApiError)?.message ?? "문제가 생겼어요. 잠시 뒤 다시 시도해 주세요."
+    }
+
+    private func ensureSession() async throws -> String {
+        if let id = sessionId { return id }
+        let s = try await api.createSession()
+        sessionId = s.sessionId
+        quota = s.quota
+        defaults.set(s.sessionId, forKey: Self.sessionKey)
+        return s.sessionId
+    }
+
+    private func forgetSession() {
+        sessionId = nil
+        defaults.removeObject(forKey: Self.sessionKey)
+    }
+
+    private func beginRound() async throws {
+        guard let sid = sessionId, let pid = photoId else { return }
+        let started = try await api.startRound(sessionId: sid, photoId: pid, idempotencyKey: UUID().uuidString)
+        quota = started.quota
+        round = nil; images = [:]; selectedCandidateId = nil
+        waitStart = Date()
+        step = .waiting
+        startPolling(roundId: started.roundId)
+    }
+
+    private func stopPolling() { pollTask?.cancel(); pollTask = nil }
+
+    private func startPolling(roundId: String) {
+        stopPolling()
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                do {
+                    let r = try await self.api.round(roundId: roundId)
+                    if Task.isCancelled { return }
+                    await self.loadImages(r)
+                    self.round = r
+                    self.quota = r.quota
+                    if !r.status.isActive {
+                        await self.finish(r)
+                        return
+                    }
+                } catch {
+                    if Task.isCancelled { return }
+                    self.message = self.errorText(error)
+                }
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+        }
+    }
+
+    private func finish(_ r: Round) async {
+        if r.status == .succeeded {
+            try? await Task.sleep(nanoseconds: 1_200_000_000)   // 마지막 카드가 선명해지는 모습을 잠깐 보여 준다
+            if Task.isCancelled { return }
+            message = nil
+            step = .candidates
+        } else {
+            message = r.error?.message ?? "캐릭터를 만들지 못했어요."
+        }
+    }
+
+    private func loadImages(_ r: Round) async {
+        for c in r.candidates where c.status == .succeeded && images[c.candidateId] == nil {
+            if let url = c.assetUrl, let d = try? await api.assetData(assetUrl: url), let img = UIImage(data: d) {
+                images[c.candidateId] = img
+            }
+        }
+    }
+
+    // MARK: 데모(스크린샷용)
+
+    /// `-demoScreen <이름>` 으로 한 화면을 바로 띄운다. 가짜 클라이언트에서만 쓴다.
+    func runDemo(_ name: String) async {
+        let sample = SamplePhoto.jpegData()
+        switch name {
+        case "entry": step = .entry
+        case "consent": step = .consent
+        case "photo": setPhoto(data: sample); step = .photo
+        case "survey": setPhoto(data: sample); survey.comment = ""; step = .survey
+        case "survey-custom":
+            setPhoto(data: sample); step = .survey
+            survey.style = .custom; survey.styleText = "크레파스 낙서"
+        case "survey-rejected":
+            setPhoto(data: sample); step = .survey
+            survey.style = .custom; survey.styleText = "거부될 만화 캐릭터"
+            await submitSurvey()
+        case "waiting", "candidates", "exhausted", "selected":
+            setPhoto(data: sample)
+            await submitPhoto2(sample)
+            if name == "waiting" { return }
+            await waitFor(.candidates)
+            if name == "exhausted" {
+                await rerollSamePhoto()
+                await waitFor(.waiting); await waitFor(.candidates)
+            }
+            if name == "selected", let first = round?.candidates.first(where: { $0.status == .succeeded }) {
+                selectedCandidateId = first.candidateId
+                await chooseSelected()
+            }
+        default: step = .entry
+        }
+    }
+
+    private func submitPhoto2(_ data: Data) async {
+        await submitPhoto()
+        await submitSurvey()
+    }
+
+    private func waitFor(_ s: Step) async {
+        for _ in 0..<200 where step != s { try? await Task.sleep(nanoseconds: 100_000_000) }
+    }
+}

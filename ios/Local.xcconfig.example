@@ -2,3 +2,4 @@
 DEVELOPMENT_TEAM = ABCDE12345
 BUNDLE_ID_PREFIX = com.yourname.characterwidget
 API_BASE_URL = http:/$()/192.168.0.10:8080
+DEMO_ACCESS_CODE = 서버에_설정한_접근_코드

@@ -7,15 +7,20 @@ struct RootView: View {
     @State private var image: UIImage?
 
     var body: some View {
+        Group {
+            if ProcessInfo.processInfo.arguments.contains("-seedSample") { seedScreen } else { FlowRootView() }
+        }
+    }
+
+    // 뼈대 시절 "샘플 넣기" 화면: 위젯 확인용으로 -seedSample 에서만 남겨 둔다.
+    private var seedScreen: some View {
         VStack(spacing: 16) {
             Button("샘플 넣기", action: seed).buttonStyle(.borderedProminent)
             if let image { Image(uiImage: image).resizable().scaledToFit().frame(height: 120) }
             Text(status).multilineTextAlignment(.center).padding()
         }
         .padding()
-        .onAppear {
-            if ProcessInfo.processInfo.arguments.contains("-seedSample") { seed() } else { reload() }
-        }
+        .onAppear { seed() }
     }
 
     private func seed() {
