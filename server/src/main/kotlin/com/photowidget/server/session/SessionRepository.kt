@@ -16,9 +16,9 @@ class SessionRepository(private val db: JdbcClient) {
         db.sql("SELECT id, created_at FROM sessions WHERE id = ?").param(id)
             .query { rs, _ -> SessionRecord(rs.getString("id"), rs.getString("created_at")) }.optional().orElse(null)
 
-    fun insertPhoto(id: String, sessionId: String, createdAt: String) {
-        db.sql("INSERT INTO photos(id, session_id, created_at) VALUES (?, ?, ?)")
-            .params(id, sessionId, createdAt).update()
+    fun insertPhoto(id: String, sessionId: String, createdAt: String, analysisJson: String? = null) {
+        db.sql("INSERT INTO photos(id, session_id, created_at, analysis_json) VALUES (?, ?, ?, ?)")
+            .params(listOf(id, sessionId, createdAt, analysisJson)).update()
     }
 
     fun photoIds(sessionId: String): List<String> =

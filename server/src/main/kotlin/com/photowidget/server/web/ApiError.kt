@@ -57,6 +57,16 @@ class ApiException(
             mapOf("maxPixels" to MAX_PHOTO_PIXELS),
         )
 
+        /** 분류기·분석기 같은 외부 호출이 실패했을 때. 아무것도 저장하지 않았다는 뜻으로 쓴다. */
+        fun upstreamFailed() = ApiException(
+            HttpStatus.BAD_GATEWAY, "UPSTREAM_FAILED", "잠시 후 다시 시도해 주세요.",
+        )
+
+        fun personNotSupported() = ApiException(
+            HttpStatus.UNPROCESSABLE_CONTENT, "PERSON_NOT_SUPPORTED",
+            "사람이 찍힌 사진은 아직 캐릭터로 만들 수 없어요. 사물·식물·반려동물 사진을 올려 주세요.",
+        )
+
         fun unsupportedMedia() = ApiException(
             HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE", "JPG, PNG, HEIC 사진만 올릴 수 있어요.",
         )
