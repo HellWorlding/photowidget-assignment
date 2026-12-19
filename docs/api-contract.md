@@ -8,8 +8,9 @@
 - 기본 주소: `http://<서버>:8080` [제안]. 앱은 주소를 빌드 설정에서 읽는다(소스에 쓰지 않는다).
 - 본문은 JSON(UTF-8), 필드 이름은 camelCase. 시각은 ISO-8601 UTC(`2026-12-19T13:41:00Z`).
 - id 는 서버가 만든 불투명 문자열이다. 앱은 모양을 해석하지 않는다.
-- 데모 접근 코드: 요청 헤더 `X-Demo-Access-Code`. **설문 저장·라운드 시작·수정 시작**에 필요하다(없거나 틀리면 `401`). 나머지(세션 생성·사진 올리기·조회·자산)는 코드 없이 된다. 서버에 코드가 설정돼 있지 않으면 세 기능은 모두 거부된다. 로그인·사용자 계정은 없다.
+- 데모 접근 코드: 요청 헤더 `X-Demo-Access-Code`. **설문 저장·사진 올리기·라운드 시작·수정 시작**에 필요하다(없거나 틀리면 `401`). 이 넷은 Claude·이미지 호출 비용이 드는 길이다. 나머지(세션 생성·조회·자산)는 코드 없이 된다. 서버에 코드가 설정돼 있지 않으면 네 기능은 모두 거부된다. 로그인·사용자 계정은 없다.
 - 하루(서울 기준) 이미지 호출 상한이 있다(서버 설정, 기본 60). 라운드·수정은 남은 양이 모자라면 시작 때 `429 DAILY_LIMIT_REACHED` 로 거절한다.
+- 하루(서울 기준) Claude 호출 상한도 있다(서버 설정 `app.limits.daily-llm-calls`, 기본 300. Brief·안전 검사·사진 분석, 재시도 포함). 사용자 요청이 바로 부르는 길(설문 저장·사진 올리기·수정 시작의 안전 검사, 사진 분석)에서 넘으면 같은 `429 DAILY_LIMIT_REACHED` 다. 라운드·수정 도중의 Brief·수정 지시 정제는 막혀도 실패로 끝내지 않고 기본 Brief·지시 원문으로 대체한다.
 - API 키는 서버 환경변수에만 있다. 어떤 응답·오류 메시지에도 키, 이미지 바이트, 서버 파일 경로가 나오지 않는다.
 - 이미지는 `assetUrl`(기본 주소 뒤에 붙이는 경로)로만 준다.
 
@@ -23,7 +24,7 @@
 | HTTP | code | 뜻 | 횟수 차감 |
 |---|---|---|---|
 | 400 | `INVALID_REQUEST` | 필드 누락·형식 오류. `detail.field`(깨진 JSON 처럼 필드를 짚을 수 없으면 `detail` 없음) | 없음 |
-| 401 | `UNAUTHORIZED` | 접근 코드 헤더가 없거나 틀림(설문 저장·라운드 시작·수정 시작) | 없음 |
+| 401 | `UNAUTHORIZED` | 접근 코드 헤더가 없거나 틀림(설문 저장·사진 올리기·라운드 시작·수정 시작) | 없음 |
 | 403 | `FORBIDDEN` | 인증은 됐으나 그 기능의 권한이 없음. 지금은 코드 하나가 모든 권한을 주므로 보통 나지 않는다 | 없음 |
 | 404 | `NOT_FOUND` | 세션·작업·자산이 없음 | 없음 |
 | 409 | `QUOTA_EXCEEDED` | 라운드 또는 수정 횟수 초과. `detail.kind` = `round` \| `edit` | 없음 |
@@ -33,10 +34,10 @@
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | JPG·PNG·HEIC 가 아님 | 없음 |
 | 422 | `SAFETY_REJECTED` | 안전 필터 거부. `detail.reason` = `sexual` \| `violent` \| `hate` \| `real_person` \| `franchise_ip` \| `provider` | 없음 |
 | 422 | `IMAGE_TOO_LARGE` | 사진의 가로나 세로가 8000픽셀 초과(헤더로 판정). `detail.maxPixels` | 없음 |
-| 422 | `PERSON_NOT_SUPPORTED` | 사람이 찍힌 사진은 받지 않는다 [확정]. 사진 분석이 켜져 있을 때만 난다 [예약] | 없음 |
+| 422 | `PERSON_NOT_SUPPORTED` | 사람이 찍힌 사진은 받지 않는다 [확정]. 서버가 사진 분석을 할 때(Claude 키가 있을 때)만 난다. 사진은 저장하지 않는다 | 없음 |
 | 429 | `RATE_LIMITED` | 공급자 속도 제한 | 없음 |
-| 429 | `DAILY_LIMIT_REACHED` | 하루 이미지 호출 상한. 라운드는 남은 양이 6 미만, 수정은 0 일 때 시작에서 거절. 내일(서울 자정 이후) 다시 | 없음 |
-| 502 | `UPSTREAM_FAILED` | 공급자 호출 실패 | 없음 |
+| 429 | `DAILY_LIMIT_REACHED` | 하루 이미지 호출 상한(라운드는 남은 양이 6 미만, 수정은 0 일 때 시작에서 거절) 또는 하루 Claude 호출 상한(설문 저장·사진 올리기·수정 시작). 내일(서울 자정 이후) 다시 | 없음 |
+| 502 | `UPSTREAM_FAILED` | 공급자 호출 실패. 안전 검사(분류기) 호출이 실패·시간 초과·거부되면 안전하게 거부하는 뜻으로 이것을 주고 저장·시작하지 않는다(메시지 "잠시 후 다시 시도해 주세요.") | 없음 |
 | 405 | `METHOD_NOT_ALLOWED` | 그 주소가 받지 않는 메서드 | 없음 |
 | 500 | `INTERNAL_ERROR` | 서버가 처리하지 못한 오류. 앱은 `message` 를 보여 주고 다시 시도를 안내한다 | 없음 |
 
@@ -87,11 +88,17 @@
 ```json
 {"photoId": "pho_01", "analysis": null}
 ```
-`analysis` 는 사진 분석이 켜져 있을 때만 채워진다 [예약]. 꺼져 있으면 `null` 이고 앱은 설문 기본값을 고정값으로 쓴다.
+`analysis` 는 서버가 사진을 분석했을 때(Claude 키가 있고 JPG·PNG 일 때) 채워지고, 그 밖에는 `null` 이다(분석 호출 실패·시간 초과, HEIC — 분석을 못 해도 업로드는 성공한다). `null` 이면 앱은 설문 기본값을 고정값으로 쓴다.
 ```json
-{"photoId": "pho_01", "analysis": {"subject": "orange bell pepper", "subjectType": "object", "dominantColors": ["#E8571E", "#5E8C3A"], "suggested": {"style": "cute_3d", "mood": "bright"}}}
+{"photoId": "pho_01", "analysis": {"subject": "orange bell pepper", "subjectType": "object", "dominantColors": ["#E8571E", "#5E8C3A"], "suggested": {"style": "cute_3d", "mood": "bright"}, "containsPerson": false}}
 ```
-오류: `400`(consent), `404`, `413`, `415`, `422 IMAGE_TOO_LARGE`, `422 PERSON_NOT_SUPPORTED`.
+- `subjectType` = `object` \| `pet` \| `plant` \| `other` (`person` 은 아래 거절이라 응답에 나오지 않는다). `dominantColors` 는 `#RRGGBB` 최대 4개(비어 있을 수 있다).
+- `suggested.style` 은 `cute_3d` \| `watercolor` \| `flat_minimal` \| `pixel`, `suggested.mood` 는 `bright` \| `calm` \| `lively` \| `cozy` 중 하나로 서버가 강제한다(`custom` 은 제안하지 않는다).
+- `containsPerson` 이 참이면 사진을 저장하지 않고 `422 PERSON_NOT_SUPPORTED` 를 준다(사용자 결정: 사람이 찍힌 사진은 받지 않는다). 따라서 응답의 값은 항상 `false`.
+오류: `400`(consent), `401`, `404`, `413`, `415`, `422 IMAGE_TOO_LARGE`, `422 PERSON_NOT_SUPPORTED`, `429 DAILY_LIMIT_REACHED`(분석 호출이 하루 상한에 걸림, 사진은 저장하지 않는다).
+```json
+{"error": {"code": "PERSON_NOT_SUPPORTED", "message": "사람이 찍힌 사진은 아직 캐릭터로 만들 수 없어요. 사물·식물·반려동물 사진을 올려 주세요."}}
+```
 
 업로드 방어(2026-12-20 사용자 결정): ① 15MB 를 넘으면 본문을 다 받기 전에 멀티파트 단계에서 `413` ② 형식 판정 뒤 **전체 디코딩 없이 헤더만 읽어** 가로·세로를 구하고, 어느 한쪽이라도 8000픽셀을 넘으면 `422 IMAGE_TOO_LARGE`(`detail.maxPixels` = 8000). 헤더에서 크기를 읽지 못하면(잘렸거나 깨진 파일) `415 UNSUPPORTED_MEDIA_TYPE`.
 ```json
@@ -119,9 +126,9 @@
 
 [기타] 입력(2026-12-20 사용자 결정): 앱의 스타일·분위기 칩 끝에 [기타] 가 있고, 누르면 작은 입력 칸이 열린다. 적은 내용이 그 항목의 값을 대체해 고정 칩과 똑같이 Brief 에 들어간다. `custom` 이 아닌데 `styleText`·`moodText` 가 오면 무시한다(저장하지 않는다).
 
-안전 검사: `comment`·`styleText`·`moodText` 는 모두 사용자가 직접 적은 글이라 **같은 경로**(코멘트 분류기)를 거친다. 하나라도 거부되면 저장하지 않고 `422 SAFETY_REJECTED`, `detail.reason` 과 함께 `detail.field`(`comment` | `styleText` | `moodText`)를 준다. 분류기가 꺼져 있으면(가짜 구현) 모두 통과한다.
+안전 검사: `comment`·`styleText`·`moodText` 는 모두 사용자가 직접 적은 글이라 **같은 경로**(코멘트 분류기)를 거친다. 하나라도 거부되면 저장하지 않고 `422 SAFETY_REJECTED`, `detail.reason` 과 함께 `detail.field`(`comment` | `styleText` | `moodText`)를 준다. 분류기가 꺼져 있으면(Claude 키 없음, 가짜 구현) 모두 통과한다. 분류 호출이 실패하거나 시간 초과·거부되면 `502 UPSTREAM_FAILED`("잠시 후 다시 시도해 주세요.")로 저장하지 않고, 하루 Claude 호출 상한이면 `429 DAILY_LIMIT_REACHED` 다. 빈 글은 검사하지 않는다.
 
-→ `200` 저장된 설문 그대로(`styleText`·`moodText` 포함). 오류: `400`(`detail.field`), `401`, `404`, `422 SAFETY_REJECTED`.
+→ `200` 저장된 설문 그대로(`styleText`·`moodText` 포함). 오류: `400`(`detail.field`), `401`, `404`, `422 SAFETY_REJECTED`, `429 DAILY_LIMIT_REACHED`, `502 UPSTREAM_FAILED`.
 ```json
 {"error": {"code": "INVALID_REQUEST", "message": "스타일 값을 확인해 주세요.", "detail": {"field": "style"}}}
 ```
@@ -192,7 +199,7 @@
 ```json
 {"editId": "edt_01", "status": "PENDING", "quota": {"roundsUsed": 1, "roundsMax": 2, "roundsLeft": 1, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
 ```
-오류: `400`, `401`, `404`(캐릭터·기준 버전), `409 JOB_IN_PROGRESS`, `409 QUOTA_EXCEEDED`(`detail.kind` = `edit`), `422 SAFETY_REJECTED`, `429 DAILY_LIMIT_REACHED`.
+오류: `400`, `401`, `404`(캐릭터·기준 버전), `409 JOB_IN_PROGRESS`, `409 QUOTA_EXCEEDED`(`detail.kind` = `edit`), `422 SAFETY_REJECTED`, `429 DAILY_LIMIT_REACHED`, `502 UPSTREAM_FAILED`(안전 검사 호출 실패).
 ```json
 {"error": {"code": "SAFETY_REJECTED", "message": "이 요청으로는 만들 수 없어요. 횟수는 줄지 않았어요.", "detail": {"reason": "franchise_ip"}}}
 ```
@@ -272,7 +279,13 @@
 |---|---|---|
 | 작업 시간 초과 90초, "후보 3장 2분 안" | [제안] | 이미지 모델 스파이크 측정 뒤 |
 | 세션당 이미지 호출 총수(재시도·실패 포함) 상한 | 없음 | 스파이크에서 실패 과금 여부 확인 뒤 |
-| `analysis`, `PERSON_NOT_SUPPORTED` | [예약] | 사진 분석을 구현할 때 |
-| 설문·수정 코멘트의 `SAFETY_REJECTED`(분류기) | [예약] | 코멘트 분류를 구현할 때. 공급자 거부(`reason: provider`)는 처음부터 있다 |
+| `analysis`, `PERSON_NOT_SUPPORTED` | 구현됨(Claude 키가 있을 때만 켜진다. HEIC 는 분석하지 않는다) | — |
+| 설문·수정 코멘트의 `SAFETY_REJECTED`(분류기) | 구현됨(Claude 키가 있을 때만 켜진다). 공급자 거부(`reason: provider`)는 처음부터 있다 | — |
 | `layoutOnly` | [예약] | 크기·위치 조정 화면을 구현할 때 |
 | 포트 8080, 글자 수 제한(40·300), 재선택 시 수정 횟수 유지, 새 버전 자동 채택 | [제안] | 구현 중 문제가 생기면 이 문서를 먼저 고친다 |
+
+### 2.14 Claude 연결 (서버 B, 2026-12-20)
+- 공급자 선택: `app.providers.brief|classifier|analysis` = `auto`(기본) \| `real` \| `fake`. `auto` 는 `ANTHROPIC_API_KEY` 가 있으면 진짜, 없으면 가짜(Brief 는 설문 기반 기본 Brief, 분류기는 항상 허용, 분석은 `analysis: null`). 시작 로그에 포트마다 `real`/`fake` 한 줄이 나간다.
+- Brief(Sonnet): 설문·코멘트·사진을 구조화 출력으로 Brief 로 만들고, 이미지 프롬프트는 코드 템플릿이 조립한다. 검증(preset·HEX·variations 3개)에 실패하면 1회 재요청, 그래도 안 되거나 호출이 막히면(시간 초과·거부·하루 상한) 기본 Brief 로 대체한다. 라운드에 저장되는 Brief JSON 의 `source` 는 `llm` 또는 `default`.
+- 사진은 비전 입력으로 최대 긴 변 1568px JPEG 로 줄여 보낸다. HEIC 는 비전 입력이 안 돼 사진 없이 Brief 를 만든다.
+- 수정 지시(Sonnet): `{editInstruction, keep, isLayoutOnly}` 구조로 정제한다. 실패하면 지시 원문으로 대체한다.
