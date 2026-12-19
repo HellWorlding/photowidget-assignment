@@ -75,6 +75,19 @@ class ImageDimensionsTest {
     }
 
     @Test
+    fun `JPEG 에 SOF 가 둘이면 판정을 속이는 파일로 보고 null`() {
+        assertNull(jpeg(TestImages.jpegTwoSof(100, 100, 9000, 9000)))
+    }
+
+    @Test
+    fun `HEIC 주 항목에 ispe 가 연결돼 있지 않으면 null`() {
+        assertNull(heic(TestImages.heicLinked(0, 100L to 100L)))
+        assertNull(heic(TestImages.heicLinked(3, 100L to 100L))) // 없는 속성 번호
+        // 주 항목은 작은 타일 크기에 연결돼 있어도 판정은 모든 ispe 중 큰 값
+        assertEquals(Dimensions(8001, 8001), heic(TestImages.heicLinked(1, 512L to 512L, 8001L to 8001L)))
+    }
+
+    @Test
     fun `디코더를 import 하지 않는다`() {
         val src = java.io.File("src/main/kotlin/com/photowidget/server/storage/ImageDimensions.kt").readText()
         assert(!src.contains("javax.imageio") && !src.contains("java.awt"))

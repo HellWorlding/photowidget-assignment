@@ -29,10 +29,28 @@ object TestImages {
     private fun ispe(w: Long, h: Long): ByteArray =
         box("ispe", ByteArrayOutputStream().apply { u32(0); u32(w); u32(h) }.toByteArray())
 
-    fun heic(vararg sizes: Pair<Long, Long>): ByteArray {
+    fun heic(vararg sizes: Pair<Long, Long>): ByteArray = heicLinked(1, *sizes)
+
+    /**
+     * 주 항목(id 1)을 `pitm` 으로 정하고 `ipma` 로 [linkTo] 번째 속성(1부터)에 연결한다. 0 이면 연결하지 않는다.
+     * 실제 HEIC 처럼 주 항목이 자기 `ispe` 를 가져야 크기를 읽을 수 있다.
+     */
+    fun heicLinked(linkTo: Int, vararg sizes: Pair<Long, Long>): ByteArray {
         val ftyp = box("ftyp", ByteArrayOutputStream().apply { ascii("heic"); u32(0); ascii("mif1") }.toByteArray())
+        val pitm = box("pitm", ByteArrayOutputStream().apply { u32(0); u16(1) }.toByteArray())
         val ipco = box("ipco", sizes.fold(ByteArray(0)) { acc, (w, h) -> acc + ispe(w, h) })
-        val meta = box("meta", byteArrayOf(0, 0, 0, 0) + box("iprp", ipco))
+        val ipma = box("ipma", ByteArrayOutputStream().apply {
+            u32(0); u32(1); u16(1)
+            if (linkTo > 0) { u8(1); u8(0x80 or linkTo) } else u8(0)
+        }.toByteArray())
+        val meta = box("meta", byteArrayOf(0, 0, 0, 0) + pitm + box("iprp", ipco + ipma))
         return ftyp + meta
+    }
+
+    /** SOI 바로 뒤에 작은 가짜 SOF 를 끼운 JPEG(뒤에 진짜 큰 SOF). */
+    fun jpegTwoSof(fakeW: Int, fakeH: Int, w: Int, h: Int): ByteArray {
+        val real = jpeg(w, h)
+        val fake = ByteArrayOutputStream().apply { u8(0xFF); u8(0xC0); u16(8 + 3); u8(8); u16(fakeH); u16(fakeW); write(byteArrayOf(1, 1, 0x11, 0)) }.toByteArray()
+        return real.copyOfRange(0, 2) + fake + real.copyOfRange(2, real.size)
     }
 }
