@@ -1,5 +1,30 @@
+.claude
 .claude/
 CLAUDE.md
 .env
 .env.*
 .DS_Store
+
+# 키·환경 파일 (서버 환경변수로만 읽는다)
+*.pem
+*.key
+
+# 업로드된 사용자 사진·생성 이미지·로컬 DB (서버 실행 중 생김)
+server/data/
+
+# 빌드 산출물
+server/build/
+server/.gradle/
+server/out/
+ios/build/
+ios/DerivedData/
+*.xcuserstate
+xcuserdata/
+.idea/
+*.iml
+
+# 출처 확인 전에는 올리지 않는다 (T-021)
+assets/samples/perilla.jpeg
+
+# AI 대화 기록 원본은 가리기 전이라 올리지 않는다 (보존 방식은 Q-11)
+logs/raw/

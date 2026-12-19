@@ -1,0 +1,232 @@
+# API 계약 — 나만의 캐릭터 위젯 (v0.1)
+
+서버(`server/`)와 앱(`ios/`)이 함께 읽는 유일한 사양이다. 여기와 코드가 다르면 이 문서를 먼저 고치고 양쪽을 맞춘다.
+표기: **[확정]** 사용자 결정 · **[제안]** 아직 측정·확인 전이라 바뀔 수 있는 값 · **[예약]** 자리만 있고 구현 여부는 범위 결정에 따름.
+
+## 1. 공통
+
+- 기본 주소: `http://<서버>:8080` [제안]. 앱은 주소를 빌드 설정에서 읽는다(소스에 쓰지 않는다).
+- 본문은 JSON(UTF-8), 필드 이름은 camelCase. 시각은 ISO-8601 UTC(`2026-12-19T13:41:00Z`).
+- id 는 서버가 만든 불투명 문자열이다. 앱은 모양을 해석하지 않는다.
+- 인증 없음(데모 범위). 세션 id 를 아는 것이 접근 조건이다.
+- API 키는 서버 환경변수에만 있다. 어떤 응답·오류 메시지에도 키, 이미지 바이트, 서버 파일 경로가 나오지 않는다.
+- 이미지는 `assetUrl`(기본 주소 뒤에 붙이는 경로)로만 준다.
+
+### 1.1 오류 형식
+모든 4xx·5xx 는 같은 모양이다.
+```json
+{"error": {"code": "QUOTA_EXCEEDED", "message": "다시 뽑기 횟수를 모두 썼어요.", "detail": {"kind": "round"}}}
+```
+`message` 는 화면에 그대로 보여도 되는 한국어 문장이다. `detail` 은 없을 수 있다.
+
+| HTTP | code | 뜻 | 횟수 차감 |
+|---|---|---|---|
+| 400 | `INVALID_REQUEST` | 필드 누락·형식 오류. `detail.field` | 없음 |
+| 404 | `NOT_FOUND` | 세션·작업·자산이 없음 | 없음 |
+| 409 | `QUOTA_EXCEEDED` | 라운드 또는 수정 횟수 초과. `detail.kind` = `round` \| `edit` | 없음 |
+| 409 | `JOB_IN_PROGRESS` | 같은 세션에 같은 종류 작업이 진행 중. `detail.jobId` | 없음 |
+| 409 | `INVALID_STATE` | 순서가 맞지 않음(예: 설문 전 라운드, 선택 전 수정) | 없음 |
+| 413 | `FILE_TOO_LARGE` | 사진이 10MB 초과 | 없음 |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` | JPG·PNG·HEIC 가 아님 | 없음 |
+| 422 | `SAFETY_REJECTED` | 안전 필터 거부. `detail.reason` = `sexual` \| `violent` \| `hate` \| `real_person` \| `franchise_ip` \| `provider` | 없음 |
+| 422 | `PERSON_NOT_SUPPORTED` | 사람이 찍힌 사진은 받지 않는다 [확정]. 사진 분석이 켜져 있을 때만 난다 [예약] | 없음 |
+| 429 | `RATE_LIMITED` | 공급자 속도 제한 | 없음 |
+| 502 | `UPSTREAM_FAILED` | 공급자 호출 실패 | 없음 |
+
+### 1.2 횟수(quota) — 세션·작업 응답에 항상 들어간다
+```json
+{"roundsUsed": 1, "roundsMax": 2, "roundsLeft": 1, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}
+```
+- 라운드 = 후보 3장을 한 번 뽑는 것. **세션 전체에서 총 2회, 다른 사진으로 다시 뽑기도 같은 횟수에 포함** [확정]. 수정은 5회 [확정].
+- 차감은 서버만 한다. 라운드는 3장 중 1장 이상 성공했을 때 1회, 수정은 성공했을 때 1회. 실패·거부·시간 초과는 차감하지 않는다.
+- 앱은 횟수를 계산하지 않고 이 값을 그대로 보여 준다.
+
+### 1.3 작업(job) 상태
+라운드와 수정은 바로 끝나지 않는다. 시작 요청은 `202` 로 작업 id 를 주고, 앱은 조회 주소를 2초 간격으로 다시 부른다.
+
+`PENDING → RUNNING → SUCCEEDED | FAILED | REJECTED | CANCELLED`
+
+| status | 뜻 | 앱 동작 |
+|---|---|---|
+| `PENDING`, `RUNNING` | 진행 중 | 계속 조회 |
+| `SUCCEEDED` | 끝남(라운드는 1장 이상 성공) | 결과 표시 |
+| `FAILED` | 공급자 실패 또는 시간 초과(90초 [제안]) | `error` 표시, 다시 시도 가능(차감 없음) |
+| `REJECTED` | 안전 거부 | `error` 표시(차감 없음) |
+| `CANCELLED` | 취소됨 [예약] | — |
+
+### 1.4 멱등 키
+`POST …/rounds` 와 `POST …/edits` 는 `Idempotency-Key` 헤더(앱이 만든 UUID)를 받는다. 같은 키로 다시 오면 새 작업을 만들지 않고 처음 응답을 그대로 준다. 헤더가 없으면 `400 INVALID_REQUEST`. (범위를 줄이게 되면 "진행 중 중복 거부" 만 남긴다 — `JOB_IN_PROGRESS`.)
+
+## 2. 엔드포인트
+
+### 2.1 세션 만들기 — `POST /api/sessions`
+요청 본문 없음. → `201`
+```json
+{"sessionId": "ses_01", "createdAt": "2026-12-19T13:41:00Z", "quota": {"roundsUsed": 0, "roundsMax": 2, "roundsLeft": 2, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
+```
+
+### 2.2 사진 올리기 — `POST /api/sessions/{sessionId}/photos`
+`multipart/form-data`: `file`(JPG·PNG·HEIC, 10MB 이하), `consent`=`true`(업로드 전 고지에 동의했다는 표시. 없거나 false 면 `400`). 한 세션에 여러 장 올릴 수 있다(다른 사진으로 다시 뽑기). → `201`
+```json
+{"photoId": "pho_01", "analysis": null}
+```
+`analysis` 는 사진 분석이 켜져 있을 때만 채워진다 [예약]. 꺼져 있으면 `null` 이고 앱은 설문 기본값을 고정값으로 쓴다.
+```json
+{"photoId": "pho_01", "analysis": {"subject": "orange bell pepper", "subjectType": "object", "dominantColors": ["#E8571E", "#5E8C3A"], "suggested": {"style": "cute_3d", "mood": "bright"}}}
+```
+오류: `400`(consent), `404`, `413`, `415`, `422 PERSON_NOT_SUPPORTED`.
+```json
+{"error": {"code": "FILE_TOO_LARGE", "message": "사진은 10MB 까지 올릴 수 있어요.", "detail": {"maxBytes": 10485760}}}
+```
+
+### 2.3 설문 저장 — `PUT /api/sessions/{sessionId}/survey`
+다시 보내면 덮어쓴다.
+```json
+{"widgets": ["todo", "dday", "calendar"], "style": "cute_3d", "mood": "bright", "comment": "두 장을 겹쳐 하트 모양 캐릭터로"}
+```
+| 필드 | 값 |
+|---|---|
+| `widgets` | `todo` \| `dday` \| `calendar` 중 1개 이상 |
+| `style` | `cute_3d` \| `watercolor` \| `flat_minimal` \| `pixel` |
+| `mood` | 문자열 40자 이하(예: `bright`, `calm`) [제안] |
+| `comment` | 자유 코멘트, 300자 이하 [제안], 비어도 됨 |
+
+→ `200` 저장된 설문 그대로. 오류: `400`(`detail.field`), `404`, `422 SAFETY_REJECTED`(코멘트 분류가 켜져 있을 때 [예약]).
+```json
+{"error": {"code": "INVALID_REQUEST", "message": "스타일 값을 확인해 주세요.", "detail": {"field": "style"}}}
+```
+
+### 2.4 라운드 시작 — `POST /api/sessions/{sessionId}/rounds`
+헤더 `Idempotency-Key`. 본문:
+```json
+{"photoId": "pho_01"}
+```
+→ `202`
+```json
+{"roundId": "rnd_01", "status": "PENDING", "quota": {"roundsUsed": 0, "roundsMax": 2, "roundsLeft": 2, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
+```
+오류: `400`, `404`, `409 INVALID_STATE`(설문 없음), `409 JOB_IN_PROGRESS`, `409 QUOTA_EXCEEDED`.
+```json
+{"error": {"code": "QUOTA_EXCEEDED", "message": "다시 뽑기 횟수를 모두 썼어요.", "detail": {"kind": "round"}}}
+```
+
+### 2.5 라운드 조회 — `GET /api/rounds/{roundId}`
+→ `200`. 진행 중:
+```json
+{"roundId": "rnd_01", "sessionId": "ses_01", "photoId": "pho_01", "status": "RUNNING",
+ "candidates": [{"candidateId": "can_01", "status": "SUCCEEDED", "assetUrl": "/api/assets/ast_01.png"},
+                {"candidateId": "can_02", "status": "RUNNING", "assetUrl": null},
+                {"candidateId": "can_03", "status": "RUNNING", "assetUrl": null}],
+ "error": null,
+ "quota": {"roundsUsed": 0, "roundsMax": 2, "roundsLeft": 2, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
+```
+끝남(2장 성공, 1장 실패 → 차감 1):
+```json
+{"roundId": "rnd_01", "sessionId": "ses_01", "photoId": "pho_01", "status": "SUCCEEDED",
+ "candidates": [{"candidateId": "can_01", "status": "SUCCEEDED", "assetUrl": "/api/assets/ast_01.png"},
+                {"candidateId": "can_02", "status": "SUCCEEDED", "assetUrl": "/api/assets/ast_02.png"},
+                {"candidateId": "can_03", "status": "FAILED", "assetUrl": null}],
+ "error": null,
+ "quota": {"roundsUsed": 1, "roundsMax": 2, "roundsLeft": 1, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
+```
+전부 실패(차감 없음):
+```json
+{"roundId": "rnd_01", "sessionId": "ses_01", "photoId": "pho_01", "status": "FAILED", "candidates": [],
+ "error": {"code": "UPSTREAM_FAILED", "message": "캐릭터를 만들지 못했어요. 횟수는 줄지 않았어요."},
+ "quota": {"roundsUsed": 0, "roundsMax": 2, "roundsLeft": 2, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
+```
+후보 `status` 는 `RUNNING` \| `SUCCEEDED` \| `FAILED` \| `REJECTED`. 성공한 후보의 PNG 는 알파 채널이 있다. 오류: `404`.
+
+### 2.6 후보 선택 — `POST /api/sessions/{sessionId}/selection`
+```json
+{"candidateId": "can_02"}
+```
+→ `201` 캐릭터(2.9 와 같은 모양), `adoptedVersion` = 1. 다시 선택하면 새 캐릭터로 바뀌고 수정 횟수는 되돌아오지 않는다 [제안].
+오류: `404`, `409 INVALID_STATE`(성공하지 않은 후보).
+```json
+{"error": {"code": "INVALID_STATE", "message": "아직 고를 수 없는 후보예요."}}
+```
+
+### 2.7 수정 시작 — `POST /api/characters/{characterId}/edits`
+헤더 `Idempotency-Key`. 본문:
+```json
+{"instruction": "꼭지에 빨간 리본을 달아 줘", "baseVersion": 1}
+```
+`instruction` 300자 이하 [제안]. → `202`
+```json
+{"editId": "edt_01", "status": "PENDING", "quota": {"roundsUsed": 1, "roundsMax": 2, "roundsLeft": 1, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
+```
+오류: `400`, `404`(캐릭터·기준 버전), `409 JOB_IN_PROGRESS`, `409 QUOTA_EXCEEDED`(`detail.kind` = `edit`), `422 SAFETY_REJECTED`.
+```json
+{"error": {"code": "SAFETY_REJECTED", "message": "이 요청으로는 만들 수 없어요. 횟수는 줄지 않았어요.", "detail": {"reason": "franchise_ip"}}}
+```
+
+### 2.8 수정 조회 — `GET /api/edits/{editId}`
+→ `200`
+```json
+{"editId": "edt_01", "characterId": "chr_01", "status": "SUCCEEDED", "baseVersion": 1, "resultVersion": 2,
+ "layoutOnly": false, "error": null,
+ "quota": {"roundsUsed": 1, "roundsMax": 2, "roundsLeft": 1, "editsUsed": 1, "editsMax": 5, "editsLeft": 4}}
+```
+`resultVersion` 은 `SUCCEEDED` 일 때만 값이 있다. 새 버전은 자동으로 채택된다 [제안].
+`layoutOnly` = `true` 는 "조금 작게" 같은 배치 요청이라 이미지를 만들지 않았다는 뜻이다 [예약]: `status` 는 `SUCCEEDED`, `resultVersion` 은 `null`, 차감 없음 — 앱은 크기·위치 조정 화면으로 안내한다.
+실패:
+```json
+{"editId": "edt_01", "characterId": "chr_01", "status": "FAILED", "baseVersion": 1, "resultVersion": null, "layoutOnly": false,
+ "error": {"code": "UPSTREAM_FAILED", "message": "수정하지 못했어요. 횟수는 줄지 않았어요."},
+ "quota": {"roundsUsed": 1, "roundsMax": 2, "roundsLeft": 1, "editsUsed": 0, "editsMax": 5, "editsLeft": 5}}
+```
+오류: `404`.
+
+### 2.9 캐릭터 조회 — `GET /api/characters/{characterId}`
+→ `200`
+```json
+{"characterId": "chr_01", "sessionId": "ses_01", "adoptedVersion": 2,
+ "versions": [{"version": 1, "assetUrl": "/api/assets/ast_02.png", "baseVersion": null, "instruction": null, "createdAt": "2026-12-19T13:45:00Z"},
+              {"version": 2, "assetUrl": "/api/assets/ast_07.png", "baseVersion": 1, "instruction": "꼭지에 빨간 리본을 달아 줘", "createdAt": "2026-12-19T13:47:10Z"}],
+ "palette": {"primary": "#E8571E", "accent": "#5E8C3A", "background": "#FFF4E8", "text": "#3A2A20"}}
+```
+버전은 지워지지 않는다. `palette` 는 위젯 배경·글자색의 출발값이다(앱이 대비를 다시 검사한다). 오류: `404`.
+
+### 2.10 채택 버전 바꾸기(되돌리기) — `PUT /api/characters/{characterId}/adopted-version`
+```json
+{"version": 1}
+```
+→ `200` 캐릭터(2.9 모양). 이미지 호출도 차감도 없다. 오류: `404`(없는 버전).
+```json
+{"error": {"code": "NOT_FOUND", "message": "그 버전을 찾을 수 없어요."}}
+```
+
+### 2.11 세션 조회(복원용) — `GET /api/sessions/{sessionId}`
+화면을 떠났다 돌아오면 이것 하나로 어디까지 왔는지 복원한다. → `200`
+```json
+{"sessionId": "ses_01", "createdAt": "2026-12-19T13:41:00Z",
+ "photos": [{"photoId": "pho_01"}],
+ "survey": {"widgets": ["todo", "dday", "calendar"], "style": "cute_3d", "mood": "bright", "comment": ""},
+ "rounds": [{"roundId": "rnd_01", "status": "SUCCEEDED"}],
+ "activeJob": null,
+ "characterId": "chr_01",
+ "quota": {"roundsUsed": 1, "roundsMax": 2, "roundsLeft": 1, "editsUsed": 1, "editsMax": 5, "editsLeft": 4}}
+```
+`survey`·`characterId` 는 없으면 `null`. `activeJob` 은 진행 중 작업이 있을 때 `{"kind": "round" | "edit", "id": "rnd_02"}`. 오류: `404`.
+```json
+{"error": {"code": "NOT_FOUND", "message": "세션을 찾을 수 없어요."}}
+```
+
+### 2.12 이미지 받기 — `GET /api/assets/{assetId}.png`
+→ `200 image/png`(알파 채널 있는 PNG). 업로드한 원본 사진은 이 주소로 내려주지 않는다. 오류: `404`(JSON 오류 형식).
+
+## 3. 앱이 지켜야 하는 것
+- 횟수·차감을 스스로 판정하지 않는다. 버튼을 끄는 기준도 `quota.*Left` 다.
+- 조회 간격 2초. `FAILED`·`REJECTED` 면 멈추고 `error.message` 를 보여 준다.
+- 위젯은 이 API 를 부르지 않는다(앱이 받은 PNG 와 데이터를 넘긴다). 실기기에서 그 길이 막히면 2.12 주소를 위젯이 직접 읽는 대안을 쓴다 — 그때 이 문서를 고친다.
+
+## 4. 이 문서에서 아직 [제안]·[예약] 인 것
+| 항목 | 상태 | 언제 정해지나 |
+|---|---|---|
+| 작업 시간 초과 90초, "후보 3장 2분 안" | [제안] | 이미지 모델 스파이크 측정 뒤 |
+| 세션당 이미지 호출 총수(재시도·실패 포함) 상한 | 없음 | 스파이크에서 실패 과금 여부 확인 뒤 |
+| `analysis`, `PERSON_NOT_SUPPORTED` | [예약] | 사진 분석을 구현할 때 |
+| 설문·수정 코멘트의 `SAFETY_REJECTED`(분류기) | [예약] | 코멘트 분류를 구현할 때. 공급자 거부(`reason: provider`)는 처음부터 있다 |
+| `layoutOnly` | [예약] | 크기·위치 조정 화면을 구현할 때 |
+| 포트 8080, 글자 수 제한(40·300), 재선택 시 수정 횟수 유지, 새 버전 자동 채택 | [제안] | 구현 중 문제가 생기면 이 문서를 먼저 고친다 |
