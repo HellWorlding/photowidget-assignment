@@ -11,6 +11,8 @@ CLAUDE.md
 
 # 업로드된 사용자 사진·생성 이미지·로컬 DB (서버 실행 중 생김)
 server/data/
+# 서버를 server/ 밖에서 띄우면 여기에 생긴다
+/data/
 
 # 빌드 산출물
 server/build/
