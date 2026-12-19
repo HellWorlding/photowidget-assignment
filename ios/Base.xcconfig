@@ -3,4 +3,6 @@ BUNDLE_ID_PREFIX = com.example.characterwidget
 DEVELOPMENT_TEAM =
 // xcconfig 에서 // 는 주석이라 $() 로 끊는다.
 API_BASE_URL = http:/$()/localhost:8080
+// 서버의 데모 접근 코드(비면 헤더를 보내지 않는다). 값은 Local.xcconfig 에만.
+DEMO_ACCESS_CODE =
 #include? "Local.xcconfig"
